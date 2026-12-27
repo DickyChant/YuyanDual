@@ -34,6 +34,40 @@
                 android:resource="@xml/method" />
         </service>
 
+        <!-- 可选：对屏虚拟指针与焦点屏幕检测无障碍服务 -->
+        <service
+            android:name="com.yuyan.imemodule.service.DualScreenPointerService"
+            android:exported="false"
+            android:label="@string/trackpad_tile_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/dual_screen_pointer_service" />
+        </service>
+
+        <!-- 快捷设置磁贴：一键打开双屏触控板 -->
+        <service
+            android:name="com.yuyan.imemodule.service.TrackpadTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_menu_cursor_icon"
+            android:label="@string/trackpad_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- 独立双屏触控板页面（无输入框时也可使用） -->
+        <activity
+            android:name="com.yuyan.imemodule.ui.activity.TrackpadActivity"
+            android:exported="true"
+            android:label="@string/trackpad_tile_label"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.AppTheme" />
+
         <!-- 从SDK合并：设置与启动入口 -->
         <activity
             android:name="com.yuyan.imemodule.ui.activity.SettingsActivity"

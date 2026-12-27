@@ -68,7 +68,7 @@ class KeyboardManager {
                 KeyboardType.QWERTYABC -> QwertyContainer(containerContext, mInputView, InputModeSwitcherManager.MASK_SKB_LAYOUT_QWERTY_ABC)
                 KeyboardType.LX17 -> T9TextContainer(containerContext, mInputView, InputModeSwitcherManager.MASK_SKB_LAYOUT_LX17)
                 KeyboardType.ClipBoard -> ClipBoardContainer(containerContext, mInputView)
-                KeyboardType.TEXTEDIT -> QwertyContainer(containerContext, mInputView, InputModeSwitcherManager.MASK_SKB_LAYOUT_TEXTEDIT)
+                KeyboardType.TEXTEDIT -> TrackpadContainer(containerContext, mInputView)
                 else ->  T9TextContainer(containerContext, mInputView, AppPrefs.getInstance().internal.inputDefaultMode.getValue() and InputModeSwitcherManager.MASK_SKB_LAYOUT)
             }
             container.updateSkbLayout()

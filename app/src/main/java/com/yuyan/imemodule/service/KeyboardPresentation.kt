@@ -16,10 +16,13 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import androidx.core.view.WindowCompat
 import com.yuyan.imemodule.R
 import com.yuyan.imemodule.keyboard.InputView
+import com.yuyan.imemodule.prefs.AppPrefs
 import com.yuyan.imemodule.singleton.EnvironmentSingleton
+import com.yuyan.imemodule.trackpad.TrackpadView
 
 class KeyboardPresentation(
     ctx: Context,
@@ -56,20 +59,39 @@ class KeyboardPresentation(
         }
 
         if (isFullscreen) {
-            // 主屏激活+开关开启：全屏黑色覆盖，键盘底部对齐
+            // 主屏激活+开关开启：全屏黑色覆盖，键盘底部对齐；可选利用上方空闲区域作为对屏快捷触控条
             window?.setBackgroundDrawable(ColorDrawable(Color.BLACK))
             window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             window?.setGravity(Gravity.BOTTOM)
 
-            val root = FrameLayout(context).apply {
-                layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                setBackgroundColor(Color.BLACK)
+            val showMiniStrip = AppPrefs.getInstance().dualScreen.trackpadTopMiniStrip.getValue()
+            if (showMiniStrip) {
+                val root = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    setBackgroundColor(Color.BLACK)
+                }
+                val miniStrip = TrackpadView(
+                    context = context,
+                    standalone = false,
+                    miniStrip = true,
+                    initialMode = TrackpadView.Mode.POINTER
+                )
+                root.addView(miniStrip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+                inputView = InputView(context, service, isSecondary = true)
+                root.addView(inputView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                setContentView(root)
+            } else {
+                val root = FrameLayout(context).apply {
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    setBackgroundColor(Color.BLACK)
+                }
+                inputView = InputView(context, service, isSecondary = true).apply {
+                    layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+                }
+                root.addView(inputView)
+                setContentView(root)
             }
-            inputView = InputView(context, service, isSecondary = true).apply {
-                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
-            }
-            root.addView(inputView)
-            setContentView(root)
         } else {
             // 非全屏模式：允许键盘区域外的触控穿透到副屏上的其他应用
             window?.setFlags(

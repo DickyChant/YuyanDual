@@ -644,12 +644,14 @@ DerivedData/
 *.toml
 *.json
 *.xml
+!app/src/main/res/xml/*.xml
 
 # Executables
 *.exe
 *.msi
 *.bat
 *.sh
+!scripts/*.sh
 *.command
 *.out
 *.app
