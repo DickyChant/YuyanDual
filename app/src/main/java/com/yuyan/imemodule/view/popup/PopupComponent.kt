@@ -1,9 +1,12 @@
 
 package com.yuyan.imemodule.view.popup
 
+import android.content.Context
 import android.graphics.Rect
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
+import android.widget.RelativeLayout
 import com.yuyan.imemodule.application.Launcher
 import com.yuyan.imemodule.data.theme.ThemeManager
 import com.yuyan.imemodule.entity.keyboard.SoftKey
@@ -21,16 +24,46 @@ class PopupComponent private constructor(){
     private val freeEntryUi = LinkedList<PopupEntryUi>()
 
     private var showingContainerUi:PopupContainerUi? = null
+    private var activeContext: Context = Launcher.instance.context
+    private var activeDensityDpi: Int = Launcher.instance.context.resources.displayMetrics.densityDpi
 
-    private val popupRadius by lazy {
-        ThemeManager.prefs.keyRadius.getValue().toFloat()
-    }
+    private val popupRadius: Float
+        get() = ThemeManager.prefs.keyRadius.getValue().toFloat()
 
     val root by lazy {
         Launcher.instance.context.frameLayout {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             isClickable = false
             isFocusable = false
+        }
+    }
+
+    /**
+     * Attach the singleton popup overlay to the currently active InputView (primary or secondary).
+     * Dismisses stale popups and clears pooled entry views when switching across display densities.
+     */
+    fun attachTo(parent: ViewGroup, anchorViewId: Int) {
+        dismissPopup()
+        val newContext = parent.context
+        val newDpi = newContext.resources.displayMetrics.densityDpi
+        if (newDpi != activeDensityDpi) {
+            freeEntryUi.clear()
+            activeDensityDpi = newDpi
+        }
+        activeContext = newContext
+        val currentParent = root.parent as? ViewGroup
+        if (currentParent !== parent) {
+            currentParent?.removeView(root)
+            parent.addView(
+                root,
+                RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    addRule(RelativeLayout.ALIGN_BOTTOM, anchorViewId)
+                    addRule(RelativeLayout.ALIGN_LEFT, anchorViewId)
+                }
+            )
         }
     }
 
@@ -52,7 +85,7 @@ class PopupComponent private constructor(){
             return
         }
         val popup = (freeEntryUi.poll()
-            ?: PopupEntryUi(Launcher.instance.context)).apply {
+            ?: PopupEntryUi(activeContext)).apply {
             lastShowTime = System.currentTimeMillis()
             setBackground(ThemeManager.activeTheme, popupRadius)
             setText(content)

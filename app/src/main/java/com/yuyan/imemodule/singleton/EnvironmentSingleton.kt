@@ -63,19 +63,13 @@ class EnvironmentSingleton private constructor() {
         mScreenHeight = dm.heightPixels
         isLandscape = mScreenHeight <= mScreenWidth
         val screenWidthVertical = min(dm.widthPixels, dm.heightPixels)
-        val screenHeightVertical = max(dm.widthPixels, dm.heightPixels)
 
         // 键盘尺寸计算（不再考虑悬浮或单手占位）
-        inputAreaWidth = screenWidthVertical
+        inputAreaWidth = if (isLandscape) mScreenWidth else screenWidthVertical
         holderWidth = 0
-        skbWidth = screenWidthVertical
+        skbWidth = inputAreaWidth
 
-        if(isLandscape){
-            inputAreaWidth = mScreenWidth
-            skbWidth = inputAreaWidth
-        }
-
-        // 根据显示状态选择独立的高度比例；全屏状态默认按候选区以下区域自动填充，当设置自定义比例 (>0) 时优先生效
+        // 根据显示状态选择独立的高度比例；基于当前实际屏幕高度 mScreenHeight 计算，避免横屏溢出裁切
         val prefsInternal = AppPrefs.getInstance().internal
         val ratio = when (currentDisplayState) {
             DisplayState.PrimaryPortrait -> prefsInternal.heightRatioPrimaryPortrait.getValue()
@@ -85,15 +79,19 @@ class EnvironmentSingleton private constructor() {
                 val pref = prefsInternal.heightRatioSecondaryFullscreen.getValue()
                 if (pref > 0f) pref else 0.7f
             }
-        }
+        }.coerceIn(0.15f, 0.85f)
         keyboardHeightRatio = ratio
 
-        skbHeight = (screenHeightVertical * keyboardHeightRatio).toInt()
+        val rawSkbHeight = (mScreenHeight * keyboardHeightRatio).toInt().coerceAtLeast(1)
 
-        // 候选栏高度改为基于键盘高度计算，统一使用 0.1 比例
+        // 候选栏高度改为基于键盘高度计算，并确保 键盘+候选区 总高度不超过当前屏幕高度
         val candidatesHeightRatio = 0.1f
-        heightForcomposing = (skbHeight * candidatesHeightRatio *
-                AppPrefs.getInstance().keyboardSetting.candidateTextSize.getValue() / 100f).toInt()
+        val candidateScale = AppPrefs.getInstance().keyboardSetting.candidateTextSize.getValue() / 100f
+        val maxTotalFactor = 1f + candidatesHeightRatio * candidateScale * 2.9f
+        val maxSkbHeight = (mScreenHeight / maxTotalFactor).toInt().coerceAtLeast(1)
+        skbHeight = min(rawSkbHeight, maxSkbHeight)
+
+        heightForcomposing = (skbHeight * candidatesHeightRatio * candidateScale).toInt()
         heightForCandidates = (heightForcomposing * 1.9).toInt()
         heightForCandidatesArea = (heightForcomposing * 2.9).toInt()
         composingTextSize = DevicesUtils.px2sp (heightForcomposing)
@@ -106,7 +104,7 @@ class EnvironmentSingleton private constructor() {
         keyTextSmallSize = (skbHeight * 0.04f * keyboardFontSizeRatio).toInt()
         keyXMargin = (prefs.keyXMargin.getValue() / 1000f * skbWidth).toInt()
         keyYMargin = (prefs.keyYMargin.getValue() / 1000f * skbHeight).toInt()
-        inputAreaHeight = skbHeight + heightForCandidatesArea
+        inputAreaHeight = min(skbHeight + heightForCandidatesArea, mScreenHeight)
     }
 
     var keyBoardHeightRatio: Float

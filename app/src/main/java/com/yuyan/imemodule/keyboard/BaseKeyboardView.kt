@@ -165,8 +165,14 @@ open class BaseKeyboardView(mContext: Context?) : View(mContext) {
                 val act = if(action == MotionEvent.ACTION_CANCEL)MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP
                 while (!motionEventQueue.isEmpty()) {
                     val first = motionEventQueue.poll()
-                    if(first!= null) {
-                        result = onModifiedTouchEvent(MotionEvent.obtain(now, now, act, first.x, first.y, me.metaState))
+                    if (first != null) {
+                        val synthetic = MotionEvent.obtain(now, now, act, first.x, first.y, me.metaState)
+                        try {
+                            result = onModifiedTouchEvent(synthetic)
+                        } finally {
+                            synthetic.recycle()
+                            first.recycle()
+                        }
                     }
                 }
                 dismissPreview()
@@ -185,27 +191,19 @@ open class BaseKeyboardView(mContext: Context?) : View(mContext) {
                 mAbortKey = false
                 mLongPressKey = false
                 if(mCurrentKey != null){
-                    Log.d(TAG, "ACTION_DOWN - key: ${mCurrentKey!!.getkeyLabel()}, code: ${mCurrentKey!!.code}")
                     if (mCurrentKey!!.repeatable()) {
                         val msg = mHandler!!.obtainMessage(MSG_REPEAT)
                         mHandler!!.sendMessageDelayed(msg, REPEAT_START_DELAY)
                     }
                     val timeout = AppPrefs.getInstance().keyboardSetting.longPressTimeout.getValue().toLong()
-                    Log.d(TAG, "Scheduling long press with timeout: ${timeout}ms")
                     val msg = mHandler!!.obtainMessage(MSG_LONGPRESS)
                     mHandler!!.sendMessageDelayed(msg, timeout)
-                } else {
-                    Log.d(TAG, "ACTION_DOWN - no key detected")
                 }
             }
             MotionEvent.ACTION_UP -> {
-                Log.d(TAG, "ACTION_UP - mAbortKey: $mAbortKey, mLongPressKey: $mLongPressKey")
                 removeMessages()
                 if (!mAbortKey && !mLongPressKey && mCurrentKey != null) {
-                    Log.d(TAG, "Triggering normal key press: ${mCurrentKey!!.getkeyLabel()}")
                     mService?.responseKeyEvent(mCurrentKey!!)
-                } else {
-                    Log.d(TAG, "Not triggering key press - abort: $mAbortKey, longPress: $mLongPressKey")
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
@@ -340,6 +338,9 @@ open class BaseKeyboardView(mContext: Context?) : View(mContext) {
 
     open fun closing() {
         removeMessages()
+        while (!motionEventQueue.isEmpty()) {
+            motionEventQueue.poll()?.recycle()
+        }
     }
 
     private fun showBalloonText(key: SoftKey) {

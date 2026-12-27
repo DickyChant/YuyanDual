@@ -57,32 +57,41 @@ class ImeService : InputMethodService() {
     private var debugContextInfo: String = ""
 
     private var lastDisplayState: EnvironmentSingleton.DisplayState? = null
+    private var lastAppliedMetricsKey: String? = null
 
     /** 副屏 [InputView] 构造时会抢占 [KeyboardManager]；仅在从副屏回到主屏时做一次 [rebindPrimaryKeyboardManager]，避免每次 [onStartInputView] 都 clear+重绑导致上屏/Rime 状态被清空。 */
     private var keyboardManagerBoundToSecondary = false
 
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) {
-            // Log.d(logTag, "displayListener onDisplayAdded id=$displayId") // 调试标签已隐藏
-        }
+        override fun onDisplayAdded(displayId: Int) {}
         override fun onDisplayRemoved(displayId: Int) {
             val secId = secondaryPresentation?.display?.displayId
-            // Log.d(logTag, "displayListener onDisplayRemoved id=$displayId secId=$secId") // 调试标签已隐藏
             if (secId != null && secId == displayId) {
-                // 副屏被移除，确保窗口关闭
                 dismissSecondary()
             }
         }
         override fun onDisplayChanged(displayId: Int) {
-            val secId = secondaryPresentation?.display?.displayId
-            // Log.d(logTag, "displayListener onDisplayChanged id=$displayId secId=$secId") // 调试标签已隐藏
-            if (secId != null && secId == displayId) {
-                // 旋转或尺寸变化：刷新标签与尺寸（避免频繁重建，尽量轻量更新）
-                val dmSecSecSec2 = secondaryPresentation?.context?.resources?.displayMetrics
-                if (dmSecSecSec2 != null) {
-                    EnvironmentSingleton.instance.initDataWithDisplayMetrics(dmSecSecSec2)
+            val secPres = secondaryPresentation ?: return
+            val secId = secPres.display?.displayId
+            if (secId != null && secId == displayId && secPres.isShowing) {
+                val dmSec = try {
+                    createDisplayContext(secPres.display).resources.displayMetrics
+                } catch (_: Throwable) {
+                    secPres.context.resources.displayMetrics
                 }
-                // refreshDebugLabel() // 调试标签已隐藏
+                val newState = inferSecondaryDisplayState(dmSec, secPres.isFullscreen)
+                val metricsKey = "${newState.name}:${dmSec.widthPixels}x${dmSec.heightPixels}@${dmSec.densityDpi}"
+                if (metricsKey != lastAppliedMetricsKey) {
+                    EnvironmentSingleton.instance.currentDisplayState = newState
+                    EnvironmentSingleton.instance.initDataWithDisplayMetrics(dmSec)
+                    lastDisplayState = newState
+                    lastAppliedMetricsKey = metricsKey
+                    try {
+                        KeyboardManager.instance.forceRelayoutByToggle()
+                    } catch (t: Throwable) {
+                        Log.e(logTag, "onDisplayChanged: forceRelayoutByToggle failed", t)
+                    }
+                }
             }
         }
     }
@@ -128,7 +137,9 @@ class ImeService : InputMethodService() {
     }
 
     override fun onCreateInputView(): View {
-        placeholderView = View(this)
+        placeholderView = View(this).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0)
+        }
         return placeholderView!!
     }
 
@@ -159,6 +170,7 @@ class ImeService : InputMethodService() {
      */
     private fun rebindPrimaryKeyboardManager() {
         if (!::mInputView.isInitialized) return
+        mInputView.attachPopupComponent()
         KeyboardManager.instance.setData(
             mInputView.mSkbRoot.findViewById(R.id.skb_input_keyboard_view),
             mInputView
@@ -171,38 +183,67 @@ class ImeService : InputMethodService() {
         }
     }
 
-    @Synchronized
-    private fun tryShowSecondary(editorInfo: EditorInfo, restarting: Boolean): Boolean {
+    /**
+     * Find an active secondary presentation display distinct from DEFAULT_DISPLAY and the
+     * currently focused editor's display (avoiding spawning a Presentation over the same screen).
+     */
+    private fun findSecondaryDisplay(currentWindowDisplayId: Int?): Display? {
         val dm = displayManager ?: getSystemService(DisplayManager::class.java)
-        val displays = dm?.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
-        val second = displays?.firstOrNull()
-        // Log.d(logTag, "tryShowSecondary: displays=${displays?.size ?: 0} second=${second}") // 调试标签已隐藏
-        if (second == null) return false
+        val displays = dm?.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION) ?: return null
+        return displays.firstOrNull { d ->
+            d.displayId != Display.DEFAULT_DISPLAY &&
+                d.state != Display.STATE_OFF &&
+                (currentWindowDisplayId == null || d.displayId != currentWindowDisplayId)
+        }
+    }
 
-        // 若已经在同一副屏显示，则避免重复 show，仅刷新输入视图
-        val alreadyShowingSame = secondaryPresentation?.isShowing == true &&
-                (secondaryPresentation?.display?.displayId == second.displayId)
+    private fun inferSecondaryDisplayState(dm: android.util.DisplayMetrics, forceFull: Boolean): EnvironmentSingleton.DisplayState {
+        return when {
+            forceFull || dm.widthPixels >= 1920 -> EnvironmentSingleton.DisplayState.SecondaryFullscreen
+            dm.widthPixels > dm.heightPixels -> EnvironmentSingleton.DisplayState.SecondaryLandscape
+            else -> EnvironmentSingleton.DisplayState.SecondaryPortrait
+        }
+    }
+
+    @Synchronized
+    private fun tryShowSecondary(
+        second: Display,
+        forceFull: Boolean,
+        editorInfo: EditorInfo,
+        restarting: Boolean
+    ): Boolean {
+        // 若已经在同一副屏且全屏模式一致，直接复用现有 Presentation，避免闪烁和状态丢失
+        val existing = secondaryPresentation
+        val alreadyShowingSame = existing != null &&
+            existing.isShowing &&
+            existing.display?.displayId == second.displayId &&
+            existing.isFullscreen == forceFull
         if (alreadyShowingSame) {
-            // Log.d(logTag, "tryShowSecondary: already showing on displayId=${second.displayId}, skip re-show") // 调试标签已隐藏
             try {
-                secondaryInputView?.onStartInputView(editorInfo, restarting)
-                // refreshDebugLabel() // 调试标签已隐藏
+                val secView = secondaryInputView ?: existing.inputView
+                secondaryInputView = secView
+                secView.attachPopupComponent()
+                KeyboardManager.instance.setData(
+                    secView.mSkbRoot.findViewById(R.id.skb_input_keyboard_view),
+                    secView
+                )
+                secView.onStartInputView(editorInfo, restarting)
                 return true
             } catch (t: Throwable) {
                 Log.e(logTag, "tryShowSecondary: refresh existing failed, will recreate", t)
-                // 失败则先关闭再重建
                 dismissSecondary()
             }
+        } else if (existing != null) {
+            dismissSecondary()
         }
 
         val ctx = createDisplayContext(second)
-        secondaryPresentation = KeyboardPresentation(ctx, second, this)
+        secondaryPresentation = KeyboardPresentation(ctx, second, this, isFullscreen = forceFull)
         try {
             secondaryPresentation!!.show()
             secondaryInputView = secondaryPresentation!!.inputView
+            secondaryInputView!!.attachPopupComponent()
             secondaryInputView!!.onStartInputView(editorInfo, restarting)
-            // Log.d(logTag, "tryShowSecondary: shown on ${second}") // 调试标签已隐藏
-            // refreshDebugLabel() // 调试标签已隐藏
             return true
         } catch (t: Throwable) {
             Log.e(logTag, "tryShowSecondary: failed", t)
@@ -248,133 +289,113 @@ class ImeService : InputMethodService() {
     }
 
     override fun onStartInputView(editorInfo: EditorInfo, restarting: Boolean) {
-        // Log.d(logTag, "onStartInputView restarting=$restarting") // 调试标签已隐藏
         YuyanEmojiCompat.setEditorInfo(editorInfo)
 
-        // 先获取主屏的显示尺寸与方向，作为副屏使用判断依据
+        // 先获取当前 IME 窗口所在屏幕及其显示尺寸
         val currentWindowDisplay = try { window?.window?.decorView?.display } catch (_: Throwable) { null }
+        val currentDisplayId = currentWindowDisplay?.displayId
         val currentWindowMetrics = try {
             currentWindowDisplay?.let { createDisplayContext(it).resources.displayMetrics }
         } catch (_: Throwable) { null } ?: baseContext.resources.displayMetrics
-        val currentResources = try {
-            currentWindowDisplay?.let { createDisplayContext(it).resources }
-        } catch (_: Throwable) { null } ?: resources
-        val configuration = currentResources.configuration
-        // 调试信息已隐藏
-        debugContextInfo = buildString {
-            // append("windowDisplay=")
-            // append(currentWindowDisplay?.displayId ?: "unknown")
-            // append(" | metrics=")
-            // append(currentWindowMetrics.widthPixels)
-            // append("x")
-            // append(currentWindowMetrics.heightPixels)
-            // append(" density=")
-            // append(currentWindowMetrics.densityDpi)
-            // append(" | orientation=")
-            // append(configuration.orientation)
-            // append(" | screenLayout=0x")
-            // append(configuration.screenLayout.toString(16))
-        }
 
-        // 始终先关闭旧的副屏窗口，避免残留
-        dismissSecondary()
-
-        val editorPkg = try { editorInfo.packageName } catch (_: Throwable) { null }
-        // Log.d(logTag, "debug: editorPkg=$editorPkg rawMetrics=${currentWindowMetrics.widthPixels}x${currentWindowMetrics.heightPixels}") // 调试标签已隐藏
-
-        // 简化状态判断：基于当前窗口的原始显示尺寸推断显示状态
         val widthPx = currentWindowMetrics.widthPixels
         val heightPx = currentWindowMetrics.heightPixels
-        val inferredState = when {
-            widthPx >= 1920 -> EnvironmentSingleton.DisplayState.SecondaryFullscreen
-            widthPx in 1081..1919 -> EnvironmentSingleton.DisplayState.SecondaryLandscape
-            heightPx > 1600 -> EnvironmentSingleton.DisplayState.PrimaryPortrait
-            else -> EnvironmentSingleton.DisplayState.SecondaryPortrait
-        }
-        EnvironmentSingleton.instance.currentDisplayState = inferredState
+        val isLandscapeCurrent = widthPx > heightPx
+        val isOnSecondaryWindow = currentDisplayId != null && currentDisplayId != Display.DEFAULT_DISPLAY
 
-        val dmSys = displayManager ?: getSystemService(DisplayManager::class.java)
-        val presentationDisplays = dmSys?.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
-        val hasPresentationDisplay = !presentationDisplays.isNullOrEmpty()
+        // 结合真实 displayId、屏幕方向与副屏存在状态判断目标显示模式
+        val secondaryDisplay = findSecondaryDisplay(currentDisplayId)
+        val hasPresentationDisplay = secondaryDisplay != null
         val pinKeyboardOnSecondary = getInstance().dualScreen.dualPinKeyboardOnPresentationDisplay.getValue()
-        val heuristicFullscreen = inferredState == EnvironmentSingleton.DisplayState.SecondaryFullscreen
-        val shouldUsePresentation = heuristicFullscreen || (pinKeyboardOnSecondary && hasPresentationDisplay)
+        // 仅在存在副屏且当前窗口在宽屏主屏上时触发原宽屏启发式，避免单屏横屏误判
+        val heuristicFullscreen = hasPresentationDisplay && !isOnSecondaryWindow && widthPx >= 1920
+        val shouldUsePresentation = hasPresentationDisplay && (heuristicFullscreen || pinKeyboardOnSecondary)
+
+        val secondaryMetrics = if (shouldUsePresentation) {
+            try {
+                createDisplayContext(secondaryDisplay!!).resources.displayMetrics
+            } catch (_: Throwable) {
+                null
+            }
+        } else null
 
         val dualForceFull = getInstance().dualScreen.dualForceFullscreenPrimary.getValue()
-        EnvironmentSingleton.instance.forceFullOnSecondary = when {
-            !shouldUsePresentation -> false
-            heuristicFullscreen && dualForceFull -> true
-            pinKeyboardOnSecondary && hasPresentationDisplay -> {
-                val second = presentationDisplays?.firstOrNull()
-                if (second == null) {
-                    false
-                } else {
-                    val secW = try {
-                        createDisplayContext(second).resources.displayMetrics.widthPixels
-                    } catch (_: Throwable) {
-                        0
-                    }
-                    secW >= 1920 && dualForceFull
-                }
-            }
-            else -> false
+        val forceFull = shouldUsePresentation && dualForceFull && (
+            heuristicFullscreen || (secondaryMetrics != null && secondaryMetrics.widthPixels >= 1920)
+        )
+        EnvironmentSingleton.instance.forceFullOnSecondary = forceFull
+
+        val targetMetrics = if (shouldUsePresentation && secondaryMetrics != null) {
+            secondaryMetrics
+        } else {
+            currentWindowMetrics
         }
+        val targetState = when {
+            shouldUsePresentation -> inferSecondaryDisplayState(targetMetrics, forceFull)
+            isOnSecondaryWindow -> if (isLandscapeCurrent) {
+                EnvironmentSingleton.DisplayState.SecondaryLandscape
+            } else {
+                EnvironmentSingleton.DisplayState.SecondaryPortrait
+            }
+            isLandscapeCurrent -> EnvironmentSingleton.DisplayState.SecondaryLandscape
+            else -> EnvironmentSingleton.DisplayState.PrimaryPortrait
+        }
+
+        // 先刷新 EnvironmentSingleton 尺寸与状态，再构造/启动 InputView，避免读取旧屏幕尺寸
+        val metricsKey = "${targetState.name}:${targetMetrics.widthPixels}x${targetMetrics.heightPixels}@${targetMetrics.densityDpi}"
+        val layoutChanged = (lastDisplayState != targetState) || (lastAppliedMetricsKey != metricsKey)
+        EnvironmentSingleton.instance.currentDisplayState = targetState
+        EnvironmentSingleton.instance.initDataWithDisplayMetrics(targetMetrics)
 
         val shownOnSecondary = if (shouldUsePresentation) {
-            tryShowSecondary(editorInfo, restarting)
+            tryShowSecondary(secondaryDisplay!!, forceFull, editorInfo, restarting)
         } else {
+            dismissSecondary()
             false
         }
+
         if (shownOnSecondary) {
             keyboardManagerBoundToSecondary = true
-        }
-        if (shownOnSecondary && pinKeyboardOnSecondary && !heuristicFullscreen) {
-            val dmSec = secondaryPresentation?.context?.resources?.displayMetrics
-            if (dmSec != null) {
-                EnvironmentSingleton.instance.currentDisplayState = when {
-                    dmSec.widthPixels >= 1920 -> EnvironmentSingleton.DisplayState.SecondaryFullscreen
-                    dmSec.widthPixels in 1081..1919 -> EnvironmentSingleton.DisplayState.SecondaryLandscape
-                    else -> EnvironmentSingleton.DisplayState.SecondaryPortrait
+            // 键盘在副屏 Presentation 上：主屏 IME 窗口只保留 0px 占位，避免影响主屏应用布局
+            if (placeholderView == null) {
+                placeholderView = View(this).apply {
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0)
                 }
             }
-        }
-        // Log.d(logTag, "shownOnSecondary=$shownOnSecondary") // 调试标签已隐藏
-
-        // 设置输入视图（正常 IME 窗口）
-        if (!shownOnSecondary) {
+            super.setInputView(placeholderView!!)
+        } else {
+            // 如果副屏展示失败，回退到主屏尺寸重新初始化
+            if (shouldUsePresentation) {
+                val fallbackState = if (isLandscapeCurrent) {
+                    EnvironmentSingleton.DisplayState.SecondaryLandscape
+                } else {
+                    EnvironmentSingleton.DisplayState.PrimaryPortrait
+                }
+                EnvironmentSingleton.instance.currentDisplayState = fallbackState
+                EnvironmentSingleton.instance.initDataWithDisplayMetrics(currentWindowMetrics)
+            }
             if (!::mInputView.isInitialized) {
-                mInputView = InputView(baseContext, this)
+                mInputView = InputView(baseContext, this, isSecondary = false)
                 keyboardManagerBoundToSecondary = false
             } else if (keyboardManagerBoundToSecondary) {
                 rebindPrimaryKeyboardManager()
                 keyboardManagerBoundToSecondary = false
+            } else {
+                mInputView.attachPopupComponent()
             }
             setInputView(mInputView)
-            // Log.d(logTag, "setInputView normal with ${mInputView.javaClass.simpleName}") // 调试标签已隐藏
             mInputView.onStartInputView(editorInfo, restarting)
-        } else {
-            // 键盘在副屏 Presentation 上：主屏 IME 窗口只保留占位，避免用户点到仍可见但已脱离 KeyboardManager 的旧键盘
-            if (placeholderView == null) {
-                placeholderView = View(this)
+        }
+
+        if (layoutChanged) {
+            try {
+                KeyboardManager.instance.forceRelayoutByToggle()
+            } catch (t: Throwable) {
+                Log.e(logTag, "forceRelayoutByToggle failed", t)
             }
-            super.setInputView(placeholderView!!)
+            lastDisplayState = EnvironmentSingleton.instance.currentDisplayState
+            lastAppliedMetricsKey = metricsKey
         }
-
-        // 根据当前实际显示设备刷新环境尺寸与显示状态
-        val targetMetrics = if (shownOnSecondary) {
-            val dmSec2 = secondaryPresentation?.context?.resources?.displayMetrics
-            // Log.d(logTag, "init with secondary metrics=${dmSec2?.widthPixels}x${dmSec2?.heightPixels}") // 调试标签已隐藏
-            dmSec2 ?: currentWindowMetrics
-        } else {
-            currentWindowMetrics
-        }
-        EnvironmentSingleton.instance.initDataWithDisplayMetrics(targetMetrics)
-
-        // 如果显示状态发生变化，执行一次“切到另一个键盘再切回”的快速重排
-        applyRelayoutIfDisplayChanged()
-
-        // 最后刷新调试标签，确保当前场景被正确显示
-        // refreshDebugLabel() // 调试标签已隐藏
     }
 
     /**
@@ -563,15 +584,16 @@ class ImeService : InputMethodService() {
             super.onComputeInsets(outInsets)
             return
         }
-        // 副屏场景：主屏不受输入法影响，不调整内容区域（避免主屏被全屏输入框覆盖）
+        // 副屏场景：主屏不受输入法影响，使用主屏窗口自身高度（而非已被副屏覆写的 EnvironmentSingleton.mScreenHeight）
         if (secondaryInputView != null) {
+            val primaryHeight = (window?.window?.decorView?.height?.takeIf { it > 0 })
+                ?: baseContext.resources.displayMetrics.heightPixels
             outInsets.apply {
-                contentTopInsets = EnvironmentSingleton.instance.mScreenHeight
-                visibleTopInsets = EnvironmentSingleton.instance.mScreenHeight
+                contentTopInsets = primaryHeight
+                visibleTopInsets = primaryHeight
                 touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_CONTENT
                 touchableRegion.setEmpty()
             }
-            // Log.d(logTag, "onComputeInsets: secondary active, primary unaffected") // 调试标签已隐藏
             return
         }
         val (x, y) = intArrayOf(0, 0).also { if(activeView.isAddPhrases) activeView.mAddPhrasesLayout.getLocationInWindow(it) else activeView.mSkbRoot.getLocationInWindow(it) }
@@ -608,6 +630,7 @@ class ImeService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        dismissSecondary()
         super.onDestroy()
         currentInstance = null
 

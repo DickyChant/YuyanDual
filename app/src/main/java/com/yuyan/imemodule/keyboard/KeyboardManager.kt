@@ -17,10 +17,15 @@ class KeyboardManager {
     var currentContainer: BaseContainer? = null
         private set
 
-    // 兼容旧接口：设置根视图和输入视图
+    // 兼容旧接口：设置根视图和输入视图；当切换主/副屏 InputView 时清掉绑定到旧屏幕上下文的缓存容器
     fun setData(keyboardRootView: InputViewParent, inputView: InputView) {
+        val inputViewChanged = ::mInputView.isInitialized && mInputView !== inputView
         mKeyboardRootView = keyboardRootView
         mInputView = inputView
+        if (inputViewChanged) {
+            keyboards.clear()
+            currentContainer = null
+        }
     }
 
     // 清空缓存键盘，并重建输入视图
@@ -49,21 +54,22 @@ class KeyboardManager {
     }
 
     fun switchKeyboard(keyboardName: KeyboardType) {
-        if (!::mKeyboardRootView.isInitialized) return
+        if (!::mKeyboardRootView.isInitialized || !::mInputView.isInitialized) return
         var container = keyboards[keyboardName]
         if (container == null) {
+            val containerContext = mInputView.context
             container = when (keyboardName) {
-                KeyboardType.CANDIDATES ->  CandidatesContainer(Launcher.instance.context, mInputView)
-                KeyboardType.HANDWRITING -> HandwritingContainer(Launcher.instance.context, mInputView)
-                KeyboardType.NUMBER -> NumberContainer(Launcher.instance.context, mInputView)
-                KeyboardType.QWERTY -> QwertyContainer(Launcher.instance.context, mInputView, InputModeSwitcherManager.MASK_SKB_LAYOUT_QWERTY_PINYIN)
-                KeyboardType.SETTINGS -> SettingsContainer(Launcher.instance.context, mInputView)
-                KeyboardType.SYMBOL -> SymbolContainer(Launcher.instance.context, mInputView)
-                KeyboardType.QWERTYABC -> QwertyContainer(Launcher.instance.context, mInputView, InputModeSwitcherManager.MASK_SKB_LAYOUT_QWERTY_ABC)
-                KeyboardType.LX17 -> T9TextContainer(Launcher.instance.context, mInputView, InputModeSwitcherManager.MASK_SKB_LAYOUT_LX17)
-                KeyboardType.ClipBoard -> ClipBoardContainer(Launcher.instance.context, mInputView)
-                KeyboardType.TEXTEDIT -> QwertyContainer(Launcher.instance.context, mInputView, InputModeSwitcherManager.MASK_SKB_LAYOUT_TEXTEDIT)
-                else ->  T9TextContainer(Launcher.instance.context, mInputView, AppPrefs.getInstance().internal.inputDefaultMode.getValue() and InputModeSwitcherManager.MASK_SKB_LAYOUT)
+                KeyboardType.CANDIDATES ->  CandidatesContainer(containerContext, mInputView)
+                KeyboardType.HANDWRITING -> HandwritingContainer(containerContext, mInputView)
+                KeyboardType.NUMBER -> NumberContainer(containerContext, mInputView)
+                KeyboardType.QWERTY -> QwertyContainer(containerContext, mInputView, InputModeSwitcherManager.MASK_SKB_LAYOUT_QWERTY_PINYIN)
+                KeyboardType.SETTINGS -> SettingsContainer(containerContext, mInputView)
+                KeyboardType.SYMBOL -> SymbolContainer(containerContext, mInputView)
+                KeyboardType.QWERTYABC -> QwertyContainer(containerContext, mInputView, InputModeSwitcherManager.MASK_SKB_LAYOUT_QWERTY_ABC)
+                KeyboardType.LX17 -> T9TextContainer(containerContext, mInputView, InputModeSwitcherManager.MASK_SKB_LAYOUT_LX17)
+                KeyboardType.ClipBoard -> ClipBoardContainer(containerContext, mInputView)
+                KeyboardType.TEXTEDIT -> QwertyContainer(containerContext, mInputView, InputModeSwitcherManager.MASK_SKB_LAYOUT_TEXTEDIT)
+                else ->  T9TextContainer(containerContext, mInputView, AppPrefs.getInstance().internal.inputDefaultMode.getValue() and InputModeSwitcherManager.MASK_SKB_LAYOUT)
             }
             container.updateSkbLayout()
             keyboards[keyboardName] = container

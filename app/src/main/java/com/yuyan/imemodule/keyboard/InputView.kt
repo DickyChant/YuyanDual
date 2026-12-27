@@ -71,7 +71,11 @@ import kotlin.math.absoluteValue
  */
 
 @SuppressLint("ViewConstructor")
-class InputView(context: Context, service: ImeService) : LifecycleRelativeLayout(context), IResponseKeyEvent {
+class InputView(
+    context: Context,
+    service: ImeService,
+    private val isSecondary: Boolean = false
+) : LifecycleRelativeLayout(context), IResponseKeyEvent {
     private val clipboardItemTimeout = getInstance().clipboard.clipboardItemTimeout.getValue()
     private var chinesePrediction = true
     var isAddPhrases = false
@@ -93,7 +97,9 @@ class InputView(context: Context, service: ImeService) : LifecycleRelativeLayout
     var hasSelectionAll = false   // 编辑键盘选择模式
 
     init {
-        initNavbarBackground(service)
+        if (!isSecondary) {
+            initNavbarBackground(service)
+        }
         this.service = service
         mSkbRoot = LayoutInflater.from(context).inflate(R.layout.sdk_skb_container, this, false) as RelativeLayout
         addView(mSkbRoot)
@@ -103,17 +109,19 @@ class InputView(context: Context, service: ImeService) : LifecycleRelativeLayout
         mInputKeyboardContainer = mSkbRoot.findViewById(R.id.ll_input_keyboard_container)
         mAddPhrasesLayout = EditPhrasesView(context)
         KeyboardManager.instance.setData(mSkbRoot.findViewById(R.id.skb_input_keyboard_view), this)
-        mLlKeyboardBottomHolder =  mSkbRoot.findViewById(R.id.iv_keyboard_holder)
-        val root = PopupComponent.get().root
-        val viewParent = root.parent
-        if (viewParent != null) {
-            (viewParent as ViewGroup).removeView(root)
+        mLlKeyboardBottomHolder = mSkbRoot.findViewById(R.id.iv_keyboard_holder)
+        attachPopupComponent()
+        // Register LiveData observer once per InputView (works in both docked and float mode,
+        // and avoids duplicate observer registration when initView() is re-invoked).
+        DecodingInfo.candidatesLiveData.observe(this) { _ ->
+            updateCandidateBar()
+            (KeyboardManager.instance.currentContainer as? CandidatesContainer)?.showCandidatesView()
         }
-        addView(root, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-            addRule(ALIGN_BOTTOM, mSkbRoot.id)
-            addRule(ALIGN_LEFT, mSkbRoot.id)
-        })
         initView(context)
+    }
+
+    fun attachPopupComponent() {
+        PopupComponent.get().attachTo(this, mSkbRoot.id)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -191,12 +199,8 @@ class InputView(context: Context, service: ImeService) : LifecycleRelativeLayout
             }
             mSkbRoot.bottomPadding = mBottomPaddingKey.getValue()
             mSkbRoot.rightPadding = mRightPaddingKey.getValue()
-            updateTheme()
-            DecodingInfo.candidatesLiveData.observe( this){ _ ->
-                updateCandidateBar()
-                (KeyboardManager.instance.currentContainer as? CandidatesContainer)?.showCandidatesView()
-            }
         }
+        updateTheme()
     }
 
     // 刷新主题
@@ -756,8 +760,8 @@ class InputView(context: Context, service: ImeService) : LifecycleRelativeLayout
     }
 
     private fun initNavbarBackground(service: ImeService) {
-        // 无条件调整系统栏位：禁用 decorFits 并隐藏导航栏，确保键盘拥有稳定的底部空间
-        service.window.window!!.also {
+        // 仅在主屏 IME 窗口上调整系统栏位，避免副屏 Presentation 误改主屏窗口或覆写主屏导航栏高度
+        service.window?.window?.also {
             WindowCompat.setDecorFitsSystemWindows(it, false)
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R){
                 @Suppress("DEPRECATION")
@@ -769,11 +773,13 @@ class InputView(context: Context, service: ImeService) : LifecycleRelativeLayout
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) it.isNavigationBarContrastEnforced = false
         }
         ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
-            EnvironmentSingleton.instance.systemNavbarWindowsBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-            val fullDisplayKeyboardEnable = getInstance().internal.fullDisplayKeyboardEnable.getValue()
-            mLlKeyboardBottomHolder.minimumHeight = if(EnvironmentSingleton.instance.keyboardModeFloat)  0
-            else if(fullDisplayKeyboardEnable) EnvironmentSingleton.instance.heightForFullDisplayBar + EnvironmentSingleton.instance.systemNavbarWindowsBottom
-            else  EnvironmentSingleton.instance.systemNavbarWindowsBottom
+            if (!isSecondary) {
+                EnvironmentSingleton.instance.systemNavbarWindowsBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+                val fullDisplayKeyboardEnable = getInstance().internal.fullDisplayKeyboardEnable.getValue()
+                mLlKeyboardBottomHolder.minimumHeight = if(EnvironmentSingleton.instance.keyboardModeFloat)  0
+                else if(fullDisplayKeyboardEnable) EnvironmentSingleton.instance.heightForFullDisplayBar + EnvironmentSingleton.instance.systemNavbarWindowsBottom
+                else  EnvironmentSingleton.instance.systemNavbarWindowsBottom
+            }
             insets
         }
     }

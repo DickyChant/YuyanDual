@@ -20,11 +20,15 @@ open class LifecycleRelativeLayout(context: Context)  : RelativeLayout(context),
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
+        // Keep CREATED instead of DESTROYED so re-attaching a reused InputView
+        // (e.g., returning from secondary Presentation to primary screen) can
+        // cleanly transition back to RESUMED without killing LiveData observers.
+        lifecycleRegistry.currentState = Lifecycle.State.CREATED
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
-        if (visibility == VISIBLE) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (isAttachedToWindow && visibility == VISIBLE) {
             lifecycleRegistry.currentState = Lifecycle.State.RESUMED
         } else {
             lifecycleRegistry.currentState = Lifecycle.State.CREATED
