@@ -448,6 +448,25 @@ object InputModeSwitcherManager {
         get() = mInputMode and (MASK_SKB_LAYOUT or MASK_LANGUAGE or MASK_CASE) == MODE_JP_UPPER_LOCK
 
     /**
+     * Auto-revert one-shot uppercase (Shift) back to lowercase after typing a letter,
+     * preserving Caps Lock.
+     */
+    fun unshiftIfTemporaryUpper() {
+        when (mInputMode) {
+            MODE_SKB_ENGLISH_UPPER -> {
+                mInputMode = MODE_SKB_ENGLISH_LOWER
+                mToggleStates.charCase = MASK_CASE_LOWER
+                KeyboardManager.instance.switchKeyboard()
+            }
+            MODE_JP_UPPER -> {
+                mInputMode = MODE_JP_LOWER
+                mToggleStates.charCase = MASK_CASE_LOWER
+                KeyboardManager.instance.switchKeyboard()
+            }
+        }
+    }
+
+    /**
      * 保存新的输入法模式
      */
     fun saveInputMode(newInputMode: Int) {

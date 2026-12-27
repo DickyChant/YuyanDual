@@ -111,14 +111,12 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val titleEnglish = category(R.string.EnglishInput)
 
         val abcSearchEnglishCell = switch(
-            R.string.search_english_cell, "search_english_cell_enable", true
+            R.string.search_english_cell, "search_english_cell_enable", false
         )
 
         val abcSpaceAuto = switch(
-            R.string.space_auto, "abc_space_auto_enable", false
-        ){
-            abcSearchEnglishCell.getValue()
-        }
+            R.string.space_auto, "abc_space_auto_enable", true
+        )
 
         val titleEmoji = category(R.string.emoji_setting)
         val emojiInput = switch(

@@ -95,6 +95,10 @@ class InputView(
     // private var mFullDisplayKeyboardBar:FullDisplayKeyboardBar? = null // 全面屏工具栏已移除
     var hasSelection = false   // 编辑键盘选择模式
     var hasSelectionAll = false   // 编辑键盘选择模式
+    private val directEnglishBuffer = StringBuilder()
+    private val isDirectEnglish: Boolean
+        get() = InputModeSwitcherManager.isEnglish && !getInstance().input.abcSearchEnglishCell.getValue()
+    private var pendingAssociateRunnable: Runnable? = null
 
     init {
         if (!isSecondary) {
@@ -279,9 +283,12 @@ class InputView(
             val keyEvent = KeyEvent(0, 0, KeyEvent.ACTION_UP, keyCode, 0, metaState, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_SOFT_KEYBOARD)
             processKey(keyEvent)
         } else if (sKey.isUserDefKey || sKey.isUniStrKey) { // 是用户定义的keycode
-            if (!DecodingInfo.isAssociate && !DecodingInfo.isCandidatesListEmpty) {
-                if(InputModeSwitcherManager.isChinese)   chooseAndUpdate()
-                else if(InputModeSwitcherManager.isEnglish || InputModeSwitcherManager.isJapanese)  commitDecInfoText(DecodingInfo.composingStrForCommit)  // 把输入的拼音字符串发送给EditText
+            if (isDirectEnglish) {
+                directEnglishBuffer.setLength(0)
+                if (!DecodingInfo.isCandidatesListEmpty) resetToIdleState()
+            } else if (!DecodingInfo.isAssociate && !DecodingInfo.isCandidatesListEmpty) {
+                // Commit active candidate cleanly across CN/EN/JP without trailing space before punctuation
+                chooseAndUpdate(appendAutoSpace = false)
             }
             if (InputModeSwitcherManager.USER_DEF_KEYCODE_SYMBOL_3 == keyCode) {  // 点击标点按钮
                 KeyboardManager.instance.switchKeyboard(KeyboardManager.KeyboardType.SYMBOL)
@@ -334,11 +341,12 @@ class InputView(
      * 软键盘集装箱SkbContainer的responseKeyEvent（）在自身类中调用。
      */
     override fun responseLongKeyEvent(result:Pair<PopupMenuMode, String>) {
-        if (result.first != PopupMenuMode.None && !DecodingInfo.isAssociate && !DecodingInfo.isCandidatesListEmpty) {
-            if(InputModeSwitcherManager.isChinese) {
-                chooseAndUpdate()
-            } else if(InputModeSwitcherManager.isEnglish || InputModeSwitcherManager.isJapanese){
-                commitDecInfoText(DecodingInfo.composingStrForCommit)
+        if (result.first != PopupMenuMode.None) {
+            if (isDirectEnglish) {
+                directEnglishBuffer.setLength(0)
+                if (!DecodingInfo.isCandidatesListEmpty) resetToIdleState()
+            } else if (!DecodingInfo.isAssociate && !DecodingInfo.isCandidatesListEmpty) {
+                chooseAndUpdate(appendAutoSpace = false)
             }
         }
         when(result.first){
@@ -388,10 +396,9 @@ class InputView(
     fun processKey(event: KeyEvent): Boolean {
         // 功能键处理
         if (processFunctionKeys(event)) return true
-        val englishCellDisable = (InputModeSwitcherManager.isEnglish || InputModeSwitcherManager.isJapanese) && !getInstance().input.abcSearchEnglishCell.getValue()
-        val result = if(englishCellDisable){
-            processEnglishKey(event)
-        } else if (InputModeSwitcherManager.isEnglish || InputModeSwitcherManager.isChinese || InputModeSwitcherManager.isJapanese) { // 中文、英语、日语(Rime)输入模式
+        val result = if (isDirectEnglish) {
+            processDirectEnglishKey(event)
+        } else if (InputModeSwitcherManager.isEnglish || InputModeSwitcherManager.isChinese || InputModeSwitcherManager.isJapanese) { // 中文、英语(Rime)、日语(Rime)输入模式
             processInput(event)
         } else { // 数字、符号处理
             processEnglishKey(event)
@@ -400,7 +407,66 @@ class InputView(
     }
 
     /**
-     * 英文非智能输入处理函数
+     * Direct English mode: letters commit immediately (zero modal composing lock-in),
+     * while non-blocking dictionary suggestions appear in the candidate bar.
+     */
+    private fun processDirectEnglishKey(event: KeyEvent): Boolean {
+        val keyCode = event.keyCode
+        var keyChar = KeyEventUnicodeCompat.resolveUnicodeChar(event)
+        val label = keyChar.toChar().toString()
+        if (keyCode == KeyEvent.KEYCODE_DEL) {
+            sendKeyEvent(keyCode)
+            if (directEnglishBuffer.isNotEmpty()) {
+                directEnglishBuffer.deleteCharAt(directEnglishBuffer.length - 1)
+                if (directEnglishBuffer.isEmpty()) {
+                    resetToIdleState()
+                } else {
+                    DecodingInfo.deleteAction()
+                    DecodingInfo.updateDecodingCandidate()
+                    updateCandidateBar()
+                }
+            } else if (mImeState != ImeState.STATE_IDLE) {
+                resetToIdleState()
+            }
+            return true
+        } else if (keyCode in (KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z)) {
+            val isUpper = !InputModeSwitcherManager.isEnglishLower
+            val lowerChar = (keyCode - KeyEvent.KEYCODE_A + 'a'.code).toChar()
+            val outChar = if (isUpper) lowerChar.uppercaseChar() else lowerChar
+            commitText(outChar.toString())
+            directEnglishBuffer.append(outChar)
+            val suggestionEvent = KeyEvent(
+                event.downTime, event.eventTime, KeyEvent.ACTION_UP, keyCode, 0, 0,
+                KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_SOFT_KEYBOARD
+            )
+            DecodingInfo.inputAction(suggestionEvent)
+            DecodingInfo.updateDecodingCandidate()
+            mImeState = ImeState.STATE_INPUT
+            updateCandidateBar()
+            InputModeSwitcherManager.unshiftIfTemporaryUpper()
+            return true
+        } else if (keyCode == KeyEvent.KEYCODE_APOSTROPHE && directEnglishBuffer.isNotEmpty()) {
+            commitText("'")
+            directEnglishBuffer.append('\'')
+            return true
+        } else {
+            directEnglishBuffer.setLength(0)
+            if (mImeState != ImeState.STATE_IDLE || !DecodingInfo.isCandidatesListEmpty) {
+                resetToIdleState()
+            }
+            return if (keyCode != 0) {
+                sendKeyEvent(keyCode)
+                true
+            } else if (label.isNotEmpty()) {
+                if (SymbolPreset.containsKey(label)) commitPairSymbol(label)
+                else commitText(label)
+                true
+            } else false
+        }
+    }
+
+    /**
+     * 英文/数字非智能直输处理函数
      */
     private fun processEnglishKey(event: KeyEvent): Boolean {
         val keyCode = event.keyCode
@@ -413,6 +479,7 @@ class InputView(
         } else if(keyCode in (KeyEvent.KEYCODE_A .. KeyEvent.KEYCODE_Z) ){
             if (!InputModeSwitcherManager.isEnglishLower && !InputModeSwitcherManager.isJapaneseLower) keyChar = keyChar - 'a'.code + 'A'.code
             commitText(keyChar.toChar().toString())
+            InputModeSwitcherManager.unshiftIfTemporaryUpper()
             return true
         } else if (keyCode != 0) {
             sendKeyEvent(keyCode)
@@ -437,41 +504,60 @@ class InputView(
                 return true
             }
         } else if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_SPACE) {
+            if (isDirectEnglish) {
+                directEnglishBuffer.setLength(0)
+                if (mImeState != ImeState.STATE_IDLE || !DecodingInfo.isCandidatesListEmpty) resetToIdleState()
+                sendKeyEvent(keyCode)
+                return true
+            }
             when {
                 DecodingInfo.isFinish -> {
                     sendKeyEvent(keyCode)
                     if (mImeState != ImeState.STATE_IDLE) resetToIdleState()
                 }
-                DecodingInfo.isAssociate && !mSkbCandidatesBarView.isActiveCand() -> {
-                    if (!DecodingInfo.isCandidatesListEmpty) chooseAndUpdate(0)
-                    else sendKeyEvent(keyCode)
+                DecodingInfo.isAssociate -> {
+                    if (mSkbCandidatesBarView.isActiveCand() && !DecodingInfo.isCandidatesListEmpty) {
+                        chooseAndUpdate()
+                    } else {
+                        sendKeyEvent(keyCode)
+                    }
                     if (mImeState != ImeState.STATE_IDLE) resetToIdleState()
                 }
-                else -> chooseAndUpdate()
+                else -> chooseAndUpdate(appendAutoSpace = true)
             }
             return true
         } else if (keyCode == KeyEvent.KEYCODE_CLEAR) {
-            if(mImeState != ImeState.STATE_IDLE) resetToIdleState()
+            directEnglishBuffer.setLength(0)
+            if(mImeState != ImeState.STATE_IDLE || !DecodingInfo.isCandidatesListEmpty) resetToIdleState()
             return true
-        }  else if (keyCode == KeyEvent.KEYCODE_ENTER) {
+        } else if (keyCode == KeyEvent.KEYCODE_ENTER) {
+            if (isDirectEnglish) {
+                directEnglishBuffer.setLength(0)
+                if (mImeState != ImeState.STATE_IDLE || !DecodingInfo.isCandidatesListEmpty) resetToIdleState()
+                sendKeyEvent(keyCode)
+                return true
+            }
             if (DecodingInfo.isFinish || DecodingInfo.isAssociate) {
                 sendKeyEvent(keyCode)
             } else if (!DecodingInfo.isCandidatesListEmpty && getInstance().input.compositionEnterSelectsFirstCandidate.getValue()) {
-                chooseAndUpdate(0)
+                chooseAndUpdate(mSkbCandidatesBarView.getActiveCandNo(), appendAutoSpace = false)
             } else {
-                commitDecInfoText(DecodingInfo.composingStrForCommit)
+                commitDecInfoText(DecodingInfo.composingStrForCommit, appendAutoSpace = false)
             }
             if(mImeState != ImeState.STATE_IDLE) resetToIdleState()
             return true
         } else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-            if(event.flags != KeyEvent.FLAG_SOFT_KEYBOARD && !DecodingInfo.isCandidatesListEmpty) {
+            if (!isDirectEnglish && !DecodingInfo.isFinish && !DecodingInfo.isAssociate && !DecodingInfo.isCandidatesListEmpty) {
+                // Cycle active candidate during composing (works for both Spacebar swipe and hardware D-pad)
                 mSkbCandidatesBarView.updateActiveCandidateNo(keyCode)
-            } else if (DecodingInfo.isFinish || DecodingInfo.isAssociate) {
-                sendKeyEvent(keyCode)
             } else {
-                chooseAndUpdate()
+                if (isDirectEnglish) {
+                    directEnglishBuffer.setLength(0)
+                    if (mImeState != ImeState.STATE_IDLE || !DecodingInfo.isCandidatesListEmpty) resetToIdleState()
+                }
+                sendKeyEvent(keyCode)
             }
-            return  true
+            return true
         }
         return false
     }
@@ -492,20 +578,35 @@ class InputView(
                 updateCandidate()
             }
             return true
-        } else if ((Character.isLetterOrDigit(keyChar) && keyCode != KeyEvent.KEYCODE_0) || keyCode == KeyEvent.KEYCODE_APOSTROPHE || keyCode == KeyEvent.KEYCODE_SEMICOLON){
+        } else if (keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 &&
+            !DecodingInfo.isCandidatesListEmpty &&
+            !DecodingInfo.isAssociate &&
+            Kernel.getCurrentRimeSchema() !in listOf(
+                CustomConstant.SCHEMA_ZH_T9,
+                CustomConstant.SCHEMA_ZH_STROKE,
+                CustomConstant.SCHEMA_ZH_DOUBLE_LX17
+            )
+        ) {
+            val candIdx = keyCode - KeyEvent.KEYCODE_1
+            if (candIdx < DecodingInfo.candidateSize) {
+                chooseAndUpdate(candIdx, appendAutoSpace = InputModeSwitcherManager.isEnglish)
+                return true
+            }
+        }
+        if ((Character.isLetterOrDigit(keyChar) && keyCode != KeyEvent.KEYCODE_0) || keyCode == KeyEvent.KEYCODE_APOSTROPHE || keyCode == KeyEvent.KEYCODE_SEMICOLON){
             DecodingInfo.inputAction(event)
             updateCandidate()
             return true
         } else if (keyCode != 0) {
             if (!DecodingInfo.isCandidatesListEmpty && !DecodingInfo.isAssociate) {
-                chooseAndUpdate()
+                chooseAndUpdate(appendAutoSpace = false)
             }
             sendKeyEvent(keyCode)
             if(mImeState != ImeState.STATE_IDLE) resetToIdleState()
             return true
         } else if(lable.isNotEmpty()) {
             if (!DecodingInfo.isCandidatesListEmpty && !DecodingInfo.isAssociate) {
-                chooseAndUpdate()
+                chooseAndUpdate(appendAutoSpace = false)
             }
             if(SymbolPreset.containsKey(lable))commitPairSymbol(lable)
             else commitText(lable)
@@ -518,6 +619,9 @@ class InputView(
      * 重置到空闲状态
      */
     fun resetToIdleState() {
+        directEnglishBuffer.setLength(0)
+        pendingAssociateRunnable?.let { removeCallbacks(it) }
+        pendingAssociateRunnable = null
         resetCandidateWindow()
         if(hasSelectionAll) hasSelectionAll = false
         mImeState = ImeState.STATE_IDLE
@@ -527,6 +631,7 @@ class InputView(
      * 切换到联想状态
      */
     private fun resetToPredictState() {
+        directEnglishBuffer.setLength(0)
         resetCandidateWindow()
         mImeState = ImeState.STATE_PREDICT
     }
@@ -535,21 +640,46 @@ class InputView(
      * 选择候选词，并根据条件是否进行下一步的预报。
      * @param candId 选择索引
      */
-    fun chooseAndUpdate(candId: Int = mSkbCandidatesBarView.getActiveCandNo()) {
+    fun chooseAndUpdate(candId: Int = mSkbCandidatesBarView.getActiveCandNo(), appendAutoSpace: Boolean = true) {
         val candidate = DecodingInfo.getCandidate(candId)
-        if(candidate?.comment == "📋"){  // 处理剪贴板或常用语
-            commitDecInfoText(candidate.text)
+        if (isDirectEnglish && candidate != null) {
+            val typed = directEnglishBuffer.toString()
+            if (typed.isNotEmpty()) {
+                val before = service.getTextBeforeCursor(typed.length)
+                if (before.endsWith(typed)) {
+                    service.deleteSurroundingText(typed.length)
+                }
+            }
+            val replacement = if (typed.isNotEmpty() && typed[0].isUpperCase() && typed.drop(1).all { it.isLowerCase() }) {
+                candidate.text.replaceFirstChar { it.uppercaseChar() }
+            } else if (typed.length > 1 && typed.all { it.isUpperCase() }) {
+                candidate.text.uppercase()
+            } else {
+                candidate.text
+            }
+            commitText(replacement)
+            if (appendAutoSpace && getInstance().input.abcSpaceAuto.getValue() && StringUtils.isEnglishWord(replacement)) {
+                service.commitText(" ")
+            }
+            directEnglishBuffer.setLength(0)
+            resetToIdleState()
+            return
+        }
+        if(candidate?.comment == "📋"){  // 处理剪贴板、常用语或英文原始词
+            commitDecInfoText(candidate.text, appendAutoSpace = appendAutoSpace, forceAutoSpaceEligible = true)
             if(mImeState != ImeState.STATE_PREDICT)resetToPredictState()
         } else {
             val choice = DecodingInfo.chooseDecodingCandidate(candId)
             if (DecodingInfo.isEngineFinish || DecodingInfo.isAssociate) {  // 选择的候选词上屏
-                commitDecInfoText(choice)
+                commitDecInfoText(choice, appendAutoSpace = appendAutoSpace)
                 KeyboardManager.instance.switchKeyboard(InputModeSwitcherManager.skbLayout)
                 (KeyboardManager.instance.currentContainer as? T9TextContainer)?.updateSymbolListView()
                 if(mImeState != ImeState.STATE_PREDICT)resetToPredictState()
             } else {  // 不上屏，继续选择
                 if (!DecodingInfo.isFinish) {
-                    if (InputModeSwitcherManager.isEnglish || InputModeSwitcherManager.isJapanese) setComposingText(DecodingInfo.composingStrForCommit)
+                    if ((InputModeSwitcherManager.isEnglish && !isDirectEnglish) || InputModeSwitcherManager.isJapanese) {
+                        setComposingText(DecodingInfo.composingStrForCommit)
+                    }
                     updateCandidateBar()
                     (KeyboardManager.instance.currentContainer as? T9TextContainer)?.updateSymbolListView()
                 } else {
@@ -570,7 +700,9 @@ class InputView(
         } else {
             if(mImeState != ImeState.STATE_IDLE) resetToIdleState()
         }
-        if (InputModeSwitcherManager.isEnglish || InputModeSwitcherManager.isJapanese) setComposingText(DecodingInfo.composingStrForCommit)
+        if ((InputModeSwitcherManager.isEnglish && !isDirectEnglish) || InputModeSwitcherManager.isJapanese) {
+            setComposingText(DecodingInfo.composingStrForCommit)
+        }
     }
 
     /**
@@ -621,6 +753,16 @@ class InputView(
         override fun onClickClearClipBoard() {
             DataBaseKT.instance.clipboardDao().deleteAll()
             (KeyboardManager.instance.currentContainer as? ClipBoardContainer)?.showClipBoardView(SkbMenuMode.ClipBoard)
+        }
+
+        override fun onClickComposing() {
+            val raw = DecodingInfo.composingStrForCommit
+            if (raw.isNotEmpty() && !isDirectEnglish) {
+                DevicesUtils.tryPlayKeyDown()
+                DevicesUtils.tryVibrate(KeyboardManager.instance.currentContainer)
+                commitDecInfoText(raw, appendAutoSpace = false)
+                resetToIdleState()
+            }
         }
     }
 
@@ -747,13 +889,22 @@ class InputView(
     /**
      * 发送候选词字符串给编辑框
      */
-    private fun commitDecInfoText(resultText: String?) {
+    private fun commitDecInfoText(
+        resultText: String?,
+        appendAutoSpace: Boolean = true,
+        forceAutoSpaceEligible: Boolean = false
+    ) {
         if(resultText == null) return
         if(isAddPhrases){
             mAddPhrasesLayout.commitText(resultText)
         } else {
             service.commitText(StringUtils.converted2FlowerTypeface(resultText))
-            if (InputModeSwitcherManager.isEnglish && DecodingInfo.isEngineFinish && getInstance().input.abcSpaceAuto.getValue() && StringUtils.isEnglishWord(resultText)) {
+            if (appendAutoSpace &&
+                InputModeSwitcherManager.isEnglish &&
+                (DecodingInfo.isEngineFinish || forceAutoSpaceEligible) &&
+                getInstance().input.abcSpaceAuto.getValue() &&
+                StringUtils.isEnglishWord(resultText)
+            ) {
                 service.commitText(" ")
             }
         }
@@ -821,28 +972,54 @@ class InputView(
     private var oldCandidatesEnd = 0
     fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesEnd: Int) {
         selStart = newSelStart; selEnd = newSelEnd
-        if(oldCandidatesEnd == candidatesEnd && (InputModeSwitcherManager.isEnglish || InputModeSwitcherManager.isJapanese) && !DecodingInfo.isCandidatesListEmpty && !DecodingInfo.isAssociate){
+        // In Direct English, clear suggestion buffer if user moved selection externally
+        if (isDirectEnglish && directEnglishBuffer.isNotEmpty()) {
+            if (newSelStart != newSelEnd) {
+                resetToIdleState()
+            } else {
+                val before = service.getTextBeforeCursor(directEnglishBuffer.length)
+                if (!before.endsWith(directEnglishBuffer.toString())) {
+                    resetToIdleState()
+                }
+            }
+        }
+        // Only abort English/Japanese Rime composing when the editor actually tracks composing spans
+        // (candidatesEnd >= 0) and the cursor jumped externally; ignore -1 reported by WebView/terminals.
+        if (candidatesEnd >= 0 &&
+            oldCandidatesEnd == candidatesEnd &&
+            (newSelStart != oldSelStart || newSelEnd != oldSelEnd) &&
+            ((InputModeSwitcherManager.isEnglish && !isDirectEnglish) || InputModeSwitcherManager.isJapanese) &&
+            !DecodingInfo.isCandidatesListEmpty &&
+            !DecodingInfo.isAssociate
+        ) {
             service.finishComposingText()
             resetToPredictState()
         }
         if(oldSelStart != oldSelEnd || newSelStart != newSelEnd)return
         oldCandidatesEnd = candidatesEnd
         if ((chinesePrediction && InputModeSwitcherManager.isChinese && mImeState != ImeState.STATE_IDLE) || InputModeSwitcherManager.isNumberSkb) {
-            val textBeforeCursor = service.getTextBeforeCursor(100)
-            if (textBeforeCursor.isNotBlank()) {
-                val expressionEnd = CustomEngine.parseExpressionAtEnd(textBeforeCursor)
-                if(!expressionEnd.isNullOrBlank()) {
-                    if(expressionEnd.length < 100) {
-                        val result = CustomEngine.expressionCalculator(textBeforeCursor, expressionEnd)
-                        if (result.isNotEmpty()) showSymbols(result)
+            pendingAssociateRunnable?.let { removeCallbacks(it) }
+            val runnable = Runnable {
+                val textBeforeCursor = service.getTextBeforeCursor(100)
+                if (textBeforeCursor.isNotBlank()) {
+                    val expressionEnd = CustomEngine.parseExpressionAtEnd(textBeforeCursor)
+                    if (!expressionEnd.isNullOrBlank()) {
+                        if (expressionEnd.length < 100) {
+                            val result = CustomEngine.expressionCalculator(textBeforeCursor, expressionEnd)
+                            if (result.isNotEmpty()) showSymbols(result)
+                        }
+                    } else if (StringUtils.isChineseEnd(textBeforeCursor)) {
+                        DecodingInfo.isAssociate = true
+                        DecodingInfo.getAssociateWord(
+                            if (textBeforeCursor.length > 10) textBeforeCursor.substring(textBeforeCursor.length - 10) else textBeforeCursor
+                        )
+                        updateCandidate()
+                        updateCandidateBar()
                     }
-                } else if (StringUtils.isChineseEnd(textBeforeCursor)) {
-                    DecodingInfo.isAssociate = true
-                    DecodingInfo.getAssociateWord(if (textBeforeCursor.length > 10)textBeforeCursor.substring(textBeforeCursor.length - 10) else textBeforeCursor)
-                    updateCandidate()
-                    updateCandidateBar()
                 }
             }
+            pendingAssociateRunnable = runnable
+            postDelayed(runnable, 60L)
         }
     }
 }

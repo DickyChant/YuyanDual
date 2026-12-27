@@ -24,14 +24,28 @@ object RimeEngine {
     var showComposition: String = "" // 候选词上方展示的拼音
     var preCommitText: String = "" // 待提交的文字
     private var customPhraseSize: Int = 0 // 自定义引擎候选词长度
+    private var rawCandidateIndex: Int = -1 // 英文模式下插入的原始拼写候选索引
+    @Volatile
+    private var rimeInitialized: Boolean = false
+
     fun init() {
         Rime.getInstance(false)
+        rimeInitialized = true
     }
 
     fun selectSchema(mod: String): Boolean {
         keyRecordStack.clear()
-        Rime.startup(Launcher.instance.context, false)
+        if (!rimeInitialized) {
+            Rime.startup(Launcher.instance.context, false)
+            rimeInitialized = true
+        }
         return Rime.selectSchema(mod)
+    }
+
+    fun deploy(fullCheck: Boolean = true) {
+        keyRecordStack.clear()
+        Rime.startup(Launcher.instance.context, fullCheck)
+        rimeInitialized = true
     }
 
     fun getCurrentRimeSchema(): String {
@@ -62,7 +76,8 @@ object RimeEngine {
     }
 
     fun selectCandidate(index: Int): String? {
-        val indexReal = index - customPhraseSize
+        val adjustedIndex = if (rawCandidateIndex in 0 until index) index - 1 else index
+        val indexReal = adjustedIndex - customPhraseSize
         Rime.selectCandidate(indexReal)
         keyRecordStack.pushCandidateSelectAction()
         return updateCandidatesOrCommitText()
@@ -71,18 +86,20 @@ object RimeEngine {
     fun getNextPageCandidates(): Array<CandidateListItem> {
         return if (Rime.hasRight()) {
             Rime.processKey(getRimeKeycodeByName("Page_Down"), 0)
-           val candidates = Rime.getRimeContext()!!.candidates
-            if (InputModeSwitcherManager.isEnglishUpperCase || InputModeSwitcherManager.isJapaneseUpperCase) {
-                for (item in candidates) {
-                    item.text = item.text.lowercase().replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
-                }
-            } else if (InputModeSwitcherManager.isEnglishUpperLockCase || InputModeSwitcherManager.isJapaneseUpperLockCase) {
-                for (item in candidates) {
-                    item.text = item.text.uppercase()
-                }
-            } else {
-                for (item in candidates) {
-                    item.text = item.text.lowercase()
+            val candidates = Rime.getRimeContext()?.candidates ?: return emptyArray()
+            if (InputModeSwitcherManager.isEnglish) {
+                if (InputModeSwitcherManager.isEnglishUpperCase) {
+                    for (item in candidates) {
+                        item.text = item.text.lowercase().replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
+                    }
+                } else if (InputModeSwitcherManager.isEnglishUpperLockCase) {
+                    for (item in candidates) {
+                        item.text = item.text.uppercase()
+                    }
+                } else {
+                    for (item in candidates) {
+                        item.text = item.text.lowercase()
+                    }
                 }
             }
             candidates
@@ -122,7 +139,10 @@ object RimeEngine {
         Rime.clearComposition()
     }
 
-    fun destroy() = Rime.destroy()
+    fun destroy() {
+        rimeInitialized = false
+        Rime.destroy()
+    }
 
     fun processDelAction() {
         when (val lastKey = keyRecordStack.pop()) {
@@ -161,10 +181,10 @@ object RimeEngine {
         if (rimeCommit != null) {
             keyRecordStack.clear()
             preCommitText = rimeCommit.commitText
-            if(InputModeSwitcherManager.useLatinRimeCandidateCasing) {
-                preCommitText = if (InputModeSwitcherManager.isEnglishUpperCase || InputModeSwitcherManager.isJapaneseUpperCase) {
+            if (InputModeSwitcherManager.isEnglish) {
+                preCommitText = if (InputModeSwitcherManager.isEnglishUpperCase) {
                     preCommitText.lowercase().replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
-                } else if (InputModeSwitcherManager.isEnglishUpperLockCase || InputModeSwitcherManager.isJapaneseUpperLockCase) {
+                } else if (InputModeSwitcherManager.isEnglishUpperLockCase) {
                     preCommitText.uppercase()
                 } else {
                     preCommitText.lowercase()
@@ -176,27 +196,41 @@ object RimeEngine {
         }
         val candidates = Rime.getRimeContext()?.candidates?.asList() ?: emptyList()
         customPhraseSize = 0
+        rawCandidateIndex = -1
         val compositionText = Rime.compositionText
         showCandidates = when {
             compositionText.isNotBlank() -> {
-                val phrase = CustomEngine.processPhrase(compositionText.replace("\'", ""))
-                if(InputModeSwitcherManager.useLatinRimeCandidateCasing && StringUtils.isLetter(compositionText) &&
-                    !compositionText.equals(candidates.first().text, ignoreCase = true) ){
-                    phrase.add(0, compositionText)
-                }
+                val phrase = CustomEngine.processPhrase(compositionText.replace("'", ""))
                 customPhraseSize = phrase.size
-                phrase.map { content -> CandidateListItem("📋", content) }.toMutableList().plus(candidates)
+                val merged = phrase.map { content -> CandidateListItem("📋", content) }.toMutableList()
+                merged.addAll(candidates)
+                // Only add raw typed English word as a fallback (slot 1 if suggestions exist, slot 0 if none)
+                // Never prepend raw Latin text ahead of converted Japanese/non-English Rime candidates.
+                if (InputModeSwitcherManager.isEnglish && StringUtils.isLetter(compositionText)) {
+                    val alreadyPresent = merged.any { it.text.equals(compositionText, ignoreCase = true) }
+                    if (!alreadyPresent) {
+                        val rawItem = CandidateListItem("📋", compositionText)
+                        if (merged.isEmpty()) {
+                            merged.add(rawItem)
+                            rawCandidateIndex = 0
+                        } else {
+                            merged.add(1, rawItem)
+                            rawCandidateIndex = 1
+                        }
+                    }
+                }
+                merged
             }
             else -> candidates
         }
         var composition = getCurrentComposition(candidates)
-        if(InputModeSwitcherManager.useLatinRimeCandidateCasing) {
-            if (InputModeSwitcherManager.isEnglishUpperCase || InputModeSwitcherManager.isJapaneseUpperCase) {
+        if (InputModeSwitcherManager.isEnglish) {
+            if (InputModeSwitcherManager.isEnglishUpperCase) {
                 for (item in showCandidates) item.text = item.text.lowercase()
                     .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
                 composition = composition.lowercase()
                     .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
-            } else if (InputModeSwitcherManager.isEnglishUpperLockCase || InputModeSwitcherManager.isJapaneseUpperLockCase) {
+            } else if (InputModeSwitcherManager.isEnglishUpperLockCase) {
                 for (item in showCandidates) item.text = item.text.uppercase()
                 composition = composition.uppercase()
             } else {
@@ -231,9 +265,12 @@ object RimeEngine {
     private fun getCurrentComposition(candidates: List<CandidateListItem>): String {
         val composition = Rime.compositionText
         val rimeSchema = Rime.getCurrentRimeSchema()
-        if (InputModeSwitcherManager.isEnglish || InputModeSwitcherManager.isJapanese) return ""
-        if(composition.isEmpty()) return ""
-        if(candidates.isEmpty()) return composition
+        if (composition.isEmpty()) return ""
+        if (InputModeSwitcherManager.isEnglish) {
+            return if (AppPrefs.getInstance().input.abcSearchEnglishCell.getValue()) composition else ""
+        }
+        if (InputModeSwitcherManager.isJapanese) return composition
+        if (candidates.isEmpty()) return composition
         val comment = candidates.first().comment
         val result =  when {
             comment.isNotBlank() && comment.startsWith("~") -> composition

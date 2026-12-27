@@ -25,8 +25,7 @@ import com.yuyan.imemodule.utils.DevicesUtils
 import com.yuyan.imemodule.view.popup.PopupComponent
 import com.yuyan.imemodule.view.popup.PopupComponent.Companion.get
 import android.util.Log
-import java.util.LinkedList
-import java.util.Queue
+import android.util.SparseArray
 import kotlin.math.abs
 import kotlin.math.absoluteValue
 
@@ -125,92 +124,113 @@ open class BaseKeyboardView(mContext: Context?) : View(mContext) {
                 popupComponent.showKeyboardMenu(softKey, bounds, currentDistanceY)
                 mLongPressKey = true
             } else {
-                Log.d(TAG, "Other key long pressed - aborting")
-                mLongPressKey = true
                 mAbortKey = true
-                dismissPreview()
+                mCurrentKey?.onReleased()
+                popupComponent.dismissPopup()
+                invalidateKey()
             }
         } else {
             Log.w(TAG, "mCurrentKey is null in openPopupIfRequired")
         }
     }
 
-    private var motionEventQueue: Queue<MotionEvent> = LinkedList()
+    private data class PointerState(
+        val key: SoftKey?,
+        var longPressed: Boolean = false,
+        var aborted: Boolean = false
+    )
+
+    private val activePointers = SparseArray<PointerState>()
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(me: MotionEvent): Boolean {
-        var result = false
-        val gdConsumed = mGestureDetector!!.onTouchEvent(me)
-        if (gdConsumed) {
-            return true
+        if (me.pointerCount == 1) {
+            val gdConsumed = mGestureDetector!!.onTouchEvent(me)
+            if (gdConsumed) {
+                return true
+            }
         }
         when (val action = me.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val actionIndex = me.actionIndex
+                val pointerId = me.getPointerId(actionIndex)
                 val x = me.getX(actionIndex)
                 val y = me.getY(actionIndex)
-                val now = me.eventTime
-                val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, me.metaState)
-                motionEventQueue.offer(down)
-                result = onModifiedTouchEvent(me)
-                val keyIndex = getKeyIndices(x.toInt(), y.toInt())
-                if(keyIndex != null) {
-                    DevicesUtils.tryPlayKeyDown(keyIndex.code)
-                    DevicesUtils.tryVibrate(this)
+                val key = getKeyIndices(x.toInt(), y.toInt())
+                // If another thumb is already down, cancel its pending long-press/repeat so rapid
+                // two-thumb typing never triggers accidental popups.
+                if (activePointers.size() > 0) {
+                    removeMessages()
                 }
-                showPreview(keyIndex)
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
-                val now = me.eventTime
-                val act = if(action == MotionEvent.ACTION_CANCEL)MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP
-                while (!motionEventQueue.isEmpty()) {
-                    val first = motionEventQueue.poll()
-                    if (first != null) {
-                        val synthetic = MotionEvent.obtain(now, now, act, first.x, first.y, me.metaState)
-                        try {
-                            result = onModifiedTouchEvent(synthetic)
-                        } finally {
-                            synthetic.recycle()
-                            first.recycle()
-                        }
-                    }
-                }
-                dismissPreview()
-            }
-            else -> {
-                result = onModifiedTouchEvent(me)
-            }
-        }
-        return result
-    }
-
-    private fun onModifiedTouchEvent(me: MotionEvent): Boolean {
-        mCurrentKey = getKeyIndices(me.x.toInt(), me.y.toInt())
-        when (me.action) {
-            MotionEvent.ACTION_DOWN -> {
+                activePointers.put(pointerId, PointerState(key))
+                mCurrentKey = key
                 mAbortKey = false
                 mLongPressKey = false
-                if(mCurrentKey != null){
-                    if (mCurrentKey!!.repeatable()) {
-                        val msg = mHandler!!.obtainMessage(MSG_REPEAT)
-                        mHandler!!.sendMessageDelayed(msg, REPEAT_START_DELAY)
+                if (key != null) {
+                    DevicesUtils.tryPlayKeyDown(key.code)
+                    DevicesUtils.tryVibrate(this)
+                    if (activePointers.size() == 1) {
+                        if (key.repeatable()) {
+                            val msg = mHandler!!.obtainMessage(MSG_REPEAT)
+                            mHandler!!.sendMessageDelayed(msg, REPEAT_START_DELAY)
+                        }
+                        val timeout = AppPrefs.getInstance().keyboardSetting.longPressTimeout.getValue().toLong()
+                        val msg = mHandler!!.obtainMessage(MSG_LONGPRESS)
+                        mHandler!!.sendMessageDelayed(msg, timeout)
                     }
-                    val timeout = AppPrefs.getInstance().keyboardSetting.longPressTimeout.getValue().toLong()
-                    val msg = mHandler!!.obtainMessage(MSG_LONGPRESS)
-                    mHandler!!.sendMessageDelayed(msg, timeout)
+                    key.onPressed()
+                    showBalloonText(key)
+                    invalidateKey()
+                } else {
+                    popupComponent.dismissPopup()
                 }
+                return true
             }
-            MotionEvent.ACTION_UP -> {
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val actionIndex = me.actionIndex
+                val pointerId = me.getPointerId(actionIndex)
+                val state = activePointers.get(pointerId)
+                activePointers.remove(pointerId)
                 removeMessages()
-                if (!mAbortKey && !mLongPressKey && mCurrentKey != null) {
-                    mService?.responseKeyEvent(mCurrentKey!!)
+                val releasedKey = state?.key
+                val wasLongPress = (state?.longPressed == true) || (mLongPressKey && releasedKey == mCurrentKey)
+                val wasAborted = (state?.aborted == true) || (mAbortKey && releasedKey == mCurrentKey)
+                if (wasLongPress) {
+                    mService?.responseLongKeyEvent(popupComponent.triggerFocused())
+                    mLongPressKey = false
+                } else if (!wasAborted && releasedKey != null) {
+                    mService?.responseKeyEvent(releasedKey)
                 }
+                releasedKey?.onReleased()
+                if (activePointers.size() == 0) {
+                    mCurrentKey = null
+                    mAbortKey = false
+                    mLongPressKey = false
+                    popupComponent.dismissPopup()
+                    lastEventX = -1f
+                } else {
+                    // Restore focus to remaining active pointer
+                    mCurrentKey = activePointers.valueAt(activePointers.size() - 1).key
+                }
+                invalidateKey()
+                return true
             }
             MotionEvent.ACTION_CANCEL -> {
                 removeMessages()
+                for (i in 0 until activePointers.size()) {
+                    activePointers.valueAt(i).key?.onReleased()
+                }
+                activePointers.clear()
+                mCurrentKey = null
+                mAbortKey = false
+                mLongPressKey = false
+                popupComponent.dismissPopup()
+                lastEventX = -1f
+                invalidateKey()
+                return true
             }
+            else -> return true
         }
-        return true
     }
 
     private var lastEventX:Float = -1f
@@ -305,42 +325,15 @@ open class BaseKeyboardView(mContext: Context?) : View(mContext) {
         closing()
     }
 
-    /**
-     * 显示短按气泡
-     */
-    private fun showPreview(key: SoftKey?) {
-        mCurrentKey?.onReleased()
-        if (key != null) {
-            key.onPressed()
-            showBalloonText(key)
-        } else {
-            popupComponent.dismissPopup()
-        }
-        invalidateKey()
-    }
-
-    /**
-     * 隐藏短按气泡
-     */
-    private fun dismissPreview() {
-        if (mLongPressKey) {
-            mService?.responseLongKeyEvent(popupComponent.triggerFocused())
-            mLongPressKey = false
-        }
-        if (mCurrentKey != null) {
-            mCurrentKey!!.onReleased()
-            if(mService == null) return
-            invalidateKey()
-        }
-        popupComponent.dismissPopup()
-        lastEventX = -1f
-    }
-
     open fun closing() {
         removeMessages()
-        while (!motionEventQueue.isEmpty()) {
-            motionEventQueue.poll()?.recycle()
+        for (i in 0 until activePointers.size()) {
+            activePointers.valueAt(i).key?.onReleased()
         }
+        activePointers.clear()
+        mCurrentKey = null
+        mAbortKey = false
+        mLongPressKey = false
     }
 
     private fun showBalloonText(key: SoftKey) {

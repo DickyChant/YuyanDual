@@ -75,6 +75,8 @@ class CandidatesBar(context: Context?, attrs: AttributeSet?) : RelativeLayout(co
             mComposingView = TextView(context).apply {
                 includeFontPadding = false
                 setPadding(dp(10), 0, dp(10), 0)
+                isClickable = true
+                setOnClickListener { mCvListener.onClickComposing() }
             }
             candidatesData = LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
@@ -302,17 +304,17 @@ class CandidatesBar(context: Context?, attrs: AttributeSet?) : RelativeLayout(co
      */
     fun updateActiveCandidateNo(keyCode: Int) {
         if (!DecodingInfo.isCandidatesListEmpty) {
-            when(keyCode){
-                KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if(--activeCandNo <= 0) activeCandNo = 0
-                }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if(++activeCandNo > DecodingInfo.candidateSize) activeCandNo = DecodingInfo.candidateSize
-                }
+            val size = DecodingInfo.candidateSize
+            // When actively composing (not associate), visual default highlight is index 0 (1-based: 1).
+            val currentOneBased = if (activeCandNo > 0) activeCandNo else if (!DecodingInfo.isAssociate) 1 else 0
+            activeCandNo = when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> (currentOneBased - 1).coerceAtLeast(1)
+                KeyEvent.KEYCODE_DPAD_RIGHT -> (currentOneBased + 1).coerceAtMost(size)
+                else -> activeCandNo
             }
             mCandidatesAdapter.activeCandidates(activeCandNo)
             mCandidatesAdapter.notifyChanged()
-            mRVCandidates.layoutManager?.scrollToPosition(if(activeCandNo - 1 > 0) activeCandNo - 1 else 0 )
+            mRVCandidates.layoutManager?.scrollToPosition((activeCandNo - 1).coerceAtLeast(0))
         }
     }
 

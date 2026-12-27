@@ -39,7 +39,12 @@ class CandidatesBarAdapter(context: Context?) :
         if(DecodingInfo.isCandidatesListEmpty) return
         holder.textView.text = DecodingInfo.candidates[position].text
         holder.textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, instance.candidateTextSize)
-        holder.textView.setTextColor(if(mActiveCandNo-1 == position) activeTheme.accentKeyBackgroundColor else activeTheme.keyTextColor)
+        val highlightIndex = when {
+            mActiveCandNo > 0 -> mActiveCandNo - 1
+            !DecodingInfo.isAssociate -> 0
+            else -> -1
+        }
+        holder.textView.setTextColor(if(highlightIndex == position) activeTheme.accentKeyBackgroundColor else activeTheme.keyTextColor)
         if (mOnItemClickListener != null) {
             holder.textView.setOnClickListener { view: View? ->
                 mOnItemClickListener!!.onItemClick(this@CandidatesBarAdapter, view, position)

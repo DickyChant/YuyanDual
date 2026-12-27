@@ -12,4 +12,5 @@ interface CandidateViewListener {
     fun onClickMenu(skbMenuMode: SkbMenuMode)  //选择设置菜单
     fun onClickClearCandidate()  //清空候选词
     fun onClickClearClipBoard() //清空剪切板
+    fun onClickComposing() {} // 点击拼音/预编辑栏直接上屏原始输入
 }
