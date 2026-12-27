@@ -37,7 +37,6 @@ engine:
     - echo_translator
     - punct_translator
     - script_translator
-    - script_translator@echo
   filters:
     - uniquifier
 
@@ -258,11 +257,6 @@ translator:
     - "xform/\\x2f/・/"
     - "xform/~/〜/"
     - "xform/-/ー/"
-
-echo:
-   dictionary: nihongo_echo
-   prism: nihongo_romaji
-   initial_quality: 100
 
 punctuator:
   import_preset: default

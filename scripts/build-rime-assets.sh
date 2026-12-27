@@ -29,11 +29,18 @@ BACKUP_BUILD="$(mktemp -d)"
 trap 'rm -rf "$BACKUP_BUILD"' EXIT
 cp -a "$RIME_DIR/build/." "$BACKUP_BUILD/"
 
-echo "==> Compiling raw Rime schemas in $RIME_DIR"
+# Use system /usr/share/rime-data (from librime-data-prelude) as shared_data_dir when present
+# so schemas that use `import_preset: default` compile cleanly.
+SHARED_DIR="$RIME_DIR"
+if [[ -f /usr/share/rime-data/default.yaml ]]; then
+  SHARED_DIR="/usr/share/rime-data"
+fi
+
+echo "==> Compiling raw Rime schemas in $RIME_DIR (shared_data_dir=$SHARED_DIR)"
 for schema in "$RIME_DIR"/*.schema.yaml; do
   [[ -e "$schema" ]] || continue
   echo "  -> compiling $(basename "$schema")"
-  rime_deployer --compile "$schema" "$RIME_DIR" "$RIME_DIR"
+  rime_deployer --compile "$schema" "$RIME_DIR" "$SHARED_DIR"
 done
 
 # Restore any pre-existing vendored build files if missing
