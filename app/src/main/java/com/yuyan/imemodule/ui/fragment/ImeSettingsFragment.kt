@@ -22,25 +22,19 @@ class ImeSettingsFragment : PreferenceFragmentCompat() {
         screen = preferenceManager.createPreferenceScreen(requireContext())
         preferenceScreen = screen
 
-        // 强制将双屏强制全屏开关置为开启
-        AppPrefs.getInstance().dualScreen.dualForceFullscreenPrimary.setValue(true)
-
         addCategory(R.string.input_methods) {
             addDestinationPreference(R.string.setting_ime_input, R.drawable.ic_menu_language, R.id.action_settingsFragment_to_inputSettingsFragment)
             addDestinationPreference(R.string.ime_settings_handwriting, R.drawable.ic_menu_handwriting, R.id.action_settingsFragment_to_handwritingSettingsFragment)
+        }
+        addCategory(R.string.setting_dual_screen) {
+            addDestinationPreference(R.string.setting_dual_screen, R.drawable.ic_menu_dualscreen, R.id.action_settingsFragment_to_dualScreenSettingsFragment)
         }
         addCategory(R.string.keyboard) {
             addDestinationPreference(R.string.theme, R.drawable.ic_menu_theme, R.id.action_settingsFragment_to_themeSettingsFragment)
             addDestinationPreference(R.string.keyboard_feedback, R.drawable.ic_menu_touch, R.id.action_settingsFragment_to_keyboardFeedbackFragment)
             addDestinationPreference(R.string.setting_ime_keyboard, R.drawable.ic_menu_keyboard, R.id.action_settingsFragment_to_keyboardSettingFragment)
             addDestinationPreference(R.string.clipboard, R.drawable.ic_menu_clipboard, R.id.action_settingsFragment_to_clipboardSettingsFragment)
-            // 已隐藏“全面屏键盘优化”入口
-            // addDestinationPreference(R.string.full_display_keyboard, R.drawable.ic_menu_keyboard_full, R.id.action_settingsFragment_to_fullDisplayKeyboardFragment)
         }
-        // 已隐藏“双屏”分组入口
-        // addCategory(R.string.setting_dual_screen) {
-        //     addDestinationPreference(R.string.setting_dual_screen, R.drawable.ic_menu_dualscreen, R.id.dualScreenSettingsFragment)
-        // }
         addCategory(R.string.advanced) {
             addDestinationPreference(R.string.setting_ime_other, R.drawable.ic_menu_more_horiz, R.id.action_settingsFragment_to_otherSettingsFragment)
             addPreference(R.string.about) {

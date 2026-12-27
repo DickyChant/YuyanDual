@@ -77,7 +77,8 @@ open class BaseContainer(@JvmField var mContext: Context, inputView: InputView) 
                 mBottomPaddingKey = prefsInternal.bottomPaddingSecondaryPortrait
                 mRightPaddingKey = prefsInternal.rightPaddingSecondaryPortrait
             }
-            EnvironmentSingleton.DisplayState.SecondaryLandscape -> {
+            EnvironmentSingleton.DisplayState.SecondaryLandscape,
+            EnvironmentSingleton.DisplayState.LowerPanelCompact -> {
                 mBottomPaddingKey = prefsInternal.bottomPaddingSecondaryLandscape
                 mRightPaddingKey = prefsInternal.rightPaddingSecondaryLandscape
             }

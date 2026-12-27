@@ -35,8 +35,14 @@ class EnvironmentSingleton private constructor() {
     private var keyboardHeightRatio = 0f
     var forceFullOnSecondary = false
     private var lastDisplayMetrics: DisplayMetrics? = null
-    // 四种显示状态枚举与当前状态
-    enum class DisplayState { PrimaryPortrait, SecondaryPortrait, SecondaryLandscape, SecondaryFullscreen }
+    // 显示状态枚举：新增 LowerPanelCompact，避免在副屏/下屏应用直接输入时遮挡过多画面
+    enum class DisplayState {
+        PrimaryPortrait,
+        SecondaryPortrait,
+        SecondaryLandscape,
+        SecondaryFullscreen,
+        LowerPanelCompact
+    }
     var currentDisplayState: DisplayState = DisplayState.PrimaryPortrait
 
     init {
@@ -75,6 +81,7 @@ class EnvironmentSingleton private constructor() {
             DisplayState.PrimaryPortrait -> prefsInternal.heightRatioPrimaryPortrait.getValue()
             DisplayState.SecondaryPortrait -> prefsInternal.heightRatioSecondaryPortrait.getValue()
             DisplayState.SecondaryLandscape -> prefsInternal.heightRatioSecondaryLandscape.getValue()
+            DisplayState.LowerPanelCompact -> (AppPrefs.getInstance().dualScreen.lowerPanelCompactRatio.getValue() / 100f).coerceIn(0.25f, 0.65f)
             DisplayState.SecondaryFullscreen -> {
                 val pref = prefsInternal.heightRatioSecondaryFullscreen.getValue()
                 if (pref > 0f) pref else 0.7f
@@ -85,7 +92,7 @@ class EnvironmentSingleton private constructor() {
         val rawSkbHeight = (mScreenHeight * keyboardHeightRatio).toInt().coerceAtLeast(1)
 
         // 候选栏高度改为基于键盘高度计算，并确保 键盘+候选区 总高度不超过当前屏幕高度
-        val candidatesHeightRatio = 0.1f
+        val candidatesHeightRatio = if (currentDisplayState == DisplayState.LowerPanelCompact) 0.085f else 0.1f
         val candidateScale = AppPrefs.getInstance().keyboardSetting.candidateTextSize.getValue() / 100f
         val maxTotalFactor = 1f + candidatesHeightRatio * candidateScale * 2.9f
         val maxSkbHeight = (mScreenHeight / maxTotalFactor).toInt().coerceAtLeast(1)
@@ -94,8 +101,10 @@ class EnvironmentSingleton private constructor() {
         heightForcomposing = (skbHeight * candidatesHeightRatio * candidateScale).toInt()
         heightForCandidates = (heightForcomposing * 1.9).toInt()
         heightForCandidatesArea = (heightForcomposing * 2.9).toInt()
-        composingTextSize = DevicesUtils.px2sp (heightForcomposing)
-        candidateTextSize = DevicesUtils.px2sp (heightForCandidates)
+        // 使用目标屏幕的 DisplayMetrics density 换算 sp，避免双屏 DPI 不同导致候选字号偏移
+        val targetDensity = dm.density.coerceAtLeast(0.5f)
+        composingTextSize = heightForcomposing / (targetDensity + 1f)
+        candidateTextSize = heightForCandidates / (targetDensity + 1f)
         heightForFullDisplayBar = 0
         heightForKeyboardMove = 0
 
@@ -116,6 +125,7 @@ class EnvironmentSingleton private constructor() {
                 DisplayState.PrimaryPortrait -> internal.heightRatioPrimaryPortrait.setValue(keyBoardHeightRatio)
                 DisplayState.SecondaryPortrait -> internal.heightRatioSecondaryPortrait.setValue(keyBoardHeightRatio)
                 DisplayState.SecondaryLandscape -> internal.heightRatioSecondaryLandscape.setValue(keyBoardHeightRatio)
+                DisplayState.LowerPanelCompact -> AppPrefs.getInstance().dualScreen.lowerPanelCompactRatio.setValue((keyBoardHeightRatio * 100f).toInt().coerceIn(25, 65))
                 DisplayState.SecondaryFullscreen -> internal.heightRatioSecondaryFullscreen.setValue(keyBoardHeightRatio)
             }
         }

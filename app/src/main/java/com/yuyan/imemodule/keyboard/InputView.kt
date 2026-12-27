@@ -163,13 +163,15 @@ class InputView(
             mBottomPaddingKey = when (EnvironmentSingleton.instance.currentDisplayState) {
                 EnvironmentSingleton.DisplayState.PrimaryPortrait -> prefsInternal.bottomPaddingPrimaryPortrait
                 EnvironmentSingleton.DisplayState.SecondaryPortrait -> prefsInternal.bottomPaddingSecondaryPortrait
-                EnvironmentSingleton.DisplayState.SecondaryLandscape -> prefsInternal.bottomPaddingSecondaryLandscape
+                EnvironmentSingleton.DisplayState.SecondaryLandscape,
+                EnvironmentSingleton.DisplayState.LowerPanelCompact -> prefsInternal.bottomPaddingSecondaryLandscape
                 EnvironmentSingleton.DisplayState.SecondaryFullscreen -> prefsInternal.bottomPaddingSecondaryFullscreen
             }
             mRightPaddingKey = when (EnvironmentSingleton.instance.currentDisplayState) {
                 EnvironmentSingleton.DisplayState.PrimaryPortrait -> prefsInternal.rightPaddingPrimaryPortrait
                 EnvironmentSingleton.DisplayState.SecondaryPortrait -> prefsInternal.rightPaddingSecondaryPortrait
-                EnvironmentSingleton.DisplayState.SecondaryLandscape -> prefsInternal.rightPaddingSecondaryLandscape
+                EnvironmentSingleton.DisplayState.SecondaryLandscape,
+                EnvironmentSingleton.DisplayState.LowerPanelCompact -> prefsInternal.rightPaddingSecondaryLandscape
                 EnvironmentSingleton.DisplayState.SecondaryFullscreen -> prefsInternal.rightPaddingSecondaryFullscreen
             }
             bottomPadding = mBottomPaddingKey.getValue()
@@ -192,13 +194,15 @@ class InputView(
             mBottomPaddingKey = when (EnvironmentSingleton.instance.currentDisplayState) {
                 EnvironmentSingleton.DisplayState.PrimaryPortrait -> prefsInternal.bottomPaddingPrimaryPortrait
                 EnvironmentSingleton.DisplayState.SecondaryPortrait -> prefsInternal.bottomPaddingSecondaryPortrait
-                EnvironmentSingleton.DisplayState.SecondaryLandscape -> prefsInternal.bottomPaddingSecondaryLandscape
+                EnvironmentSingleton.DisplayState.SecondaryLandscape,
+                EnvironmentSingleton.DisplayState.LowerPanelCompact -> prefsInternal.bottomPaddingSecondaryLandscape
                 EnvironmentSingleton.DisplayState.SecondaryFullscreen -> prefsInternal.bottomPaddingSecondaryFullscreen
             }
             mRightPaddingKey = when (EnvironmentSingleton.instance.currentDisplayState) {
                 EnvironmentSingleton.DisplayState.PrimaryPortrait -> prefsInternal.rightPaddingPrimaryPortrait
                 EnvironmentSingleton.DisplayState.SecondaryPortrait -> prefsInternal.rightPaddingSecondaryPortrait
-                EnvironmentSingleton.DisplayState.SecondaryLandscape -> prefsInternal.rightPaddingSecondaryLandscape
+                EnvironmentSingleton.DisplayState.SecondaryLandscape,
+                EnvironmentSingleton.DisplayState.LowerPanelCompact -> prefsInternal.rightPaddingSecondaryLandscape
                 EnvironmentSingleton.DisplayState.SecondaryFullscreen -> prefsInternal.rightPaddingSecondaryFullscreen
             }
             mSkbRoot.bottomPadding = mBottomPaddingKey.getValue()

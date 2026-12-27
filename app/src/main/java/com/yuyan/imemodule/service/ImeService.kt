@@ -41,6 +41,7 @@ import android.widget.TextView
 import android.util.TypedValue
 import android.graphics.Color
 import android.view.Gravity
+import android.view.ContextThemeWrapper
 import android.content.Context
 import com.yuyan.imemodule.R
 
@@ -58,6 +59,7 @@ class ImeService : InputMethodService() {
 
     private var lastDisplayState: EnvironmentSingleton.DisplayState? = null
     private var lastAppliedMetricsKey: String? = null
+    private var mInputViewDisplayKey: String? = null
 
     /** 副屏 [InputView] 构造时会抢占 [KeyboardManager]；仅在从副屏回到主屏时做一次 [rebindPrimaryKeyboardManager]，避免每次 [onStartInputView] 都 clear+重绑导致上屏/Rime 状态被清空。 */
     private var keyboardManagerBoundToSecondary = false
@@ -260,13 +262,23 @@ class ImeService : InputMethodService() {
         secondaryPresentation = null
     }
 
+    override fun onEvaluateFullscreenMode(): Boolean {
+        // Never cover landscape or compact secondary-panel apps with Android's fullscreen ExtractEditText UI
+        return false
+    }
+
+    override fun onEvaluateInputViewShown(): Boolean {
+        val superResult = super.onEvaluateInputViewShown()
+        return if (getInstance().dualScreen.dualAlwaysShowSoftKeyboard.getValue()) true else superResult
+    }
+
     private fun refreshDebugLabel() {
         val state = EnvironmentSingleton.instance.currentDisplayState
         val label = when (state) {
-            // 调试标签已隐藏
             EnvironmentSingleton.DisplayState.SecondaryFullscreen -> "全屏"
             EnvironmentSingleton.DisplayState.SecondaryLandscape -> "副屏横屏"
             EnvironmentSingleton.DisplayState.SecondaryPortrait -> "副屏竖屏"
+            EnvironmentSingleton.DisplayState.LowerPanelCompact -> "副屏紧凑"
             EnvironmentSingleton.DisplayState.PrimaryPortrait -> "主屏竖屏"
         }
         val info = buildString {
@@ -303,9 +315,13 @@ class ImeService : InputMethodService() {
         val isLandscapeCurrent = widthPx > heightPx
         val isOnSecondaryWindow = currentDisplayId != null && currentDisplayId != Display.DEFAULT_DISPLAY
 
-        // 结合真实 displayId、屏幕方向与副屏存在状态判断目标显示模式
+        // 结合真实 displayId、可选无障碍焦点屏幕检测、屏幕方向与副屏存在状态判断目标显示模式
         val secondaryDisplay = findSecondaryDisplay(currentDisplayId)
         val hasPresentationDisplay = secondaryDisplay != null
+        val focusedAppDisplayId = DualScreenFocusState.getRecentFocusedDisplayId()
+        val isTypingInSecondaryApp = isOnSecondaryWindow ||
+            (secondaryDisplay != null && focusedAppDisplayId == secondaryDisplay.displayId)
+
         val pinKeyboardOnSecondary = getInstance().dualScreen.dualPinKeyboardOnPresentationDisplay.getValue()
         // 仅在存在副屏且当前窗口在宽屏主屏上时触发原宽屏启发式，避免单屏横屏误判
         val heuristicFullscreen = hasPresentationDisplay && !isOnSecondaryWindow && widthPx >= 1920
@@ -320,7 +336,8 @@ class ImeService : InputMethodService() {
         } else null
 
         val dualForceFull = getInstance().dualScreen.dualForceFullscreenPrimary.getValue()
-        val forceFull = shouldUsePresentation && dualForceFull && (
+        // 当焦点输入框本身就在副屏/下屏应用内时，绝对不覆盖全屏黑底，保持应用可见
+        val forceFull = !isTypingInSecondaryApp && shouldUsePresentation && dualForceFull && (
             heuristicFullscreen || (secondaryMetrics != null && secondaryMetrics.widthPixels >= 1920)
         )
         EnvironmentSingleton.instance.forceFullOnSecondary = forceFull
@@ -331,12 +348,8 @@ class ImeService : InputMethodService() {
             currentWindowMetrics
         }
         val targetState = when {
+            isTypingInSecondaryApp -> EnvironmentSingleton.DisplayState.LowerPanelCompact
             shouldUsePresentation -> inferSecondaryDisplayState(targetMetrics, forceFull)
-            isOnSecondaryWindow -> if (isLandscapeCurrent) {
-                EnvironmentSingleton.DisplayState.SecondaryLandscape
-            } else {
-                EnvironmentSingleton.DisplayState.SecondaryPortrait
-            }
             isLandscapeCurrent -> EnvironmentSingleton.DisplayState.SecondaryLandscape
             else -> EnvironmentSingleton.DisplayState.PrimaryPortrait
         }
@@ -364,18 +377,26 @@ class ImeService : InputMethodService() {
             }
             super.setInputView(placeholderView!!)
         } else {
-            // 如果副屏展示失败，回退到主屏尺寸重新初始化
+            // 如果副屏展示失败，回退到当前窗口尺寸重新初始化
             if (shouldUsePresentation) {
-                val fallbackState = if (isLandscapeCurrent) {
-                    EnvironmentSingleton.DisplayState.SecondaryLandscape
-                } else {
-                    EnvironmentSingleton.DisplayState.PrimaryPortrait
+                val fallbackState = when {
+                    isTypingInSecondaryApp -> EnvironmentSingleton.DisplayState.LowerPanelCompact
+                    isLandscapeCurrent -> EnvironmentSingleton.DisplayState.SecondaryLandscape
+                    else -> EnvironmentSingleton.DisplayState.PrimaryPortrait
                 }
                 EnvironmentSingleton.instance.currentDisplayState = fallbackState
                 EnvironmentSingleton.instance.initDataWithDisplayMetrics(currentWindowMetrics)
             }
-            if (!::mInputView.isInitialized) {
-                mInputView = InputView(baseContext, this, isSecondary = false)
+            val desiredDisplayKey = "${currentDisplayId ?: Display.DEFAULT_DISPLAY}:${currentWindowMetrics.densityDpi}"
+            val needRebuildForDisplay = !::mInputView.isInitialized || mInputViewDisplayKey != desiredDisplayKey
+            if (needRebuildForDisplay) {
+                val displayCtx = try {
+                    currentWindowDisplay?.let { createDisplayContext(it) } ?: baseContext
+                } catch (_: Throwable) {
+                    baseContext
+                }
+                mInputView = InputView(ContextThemeWrapper(displayCtx, R.style.Theme_AppTheme), this, isSecondary = false)
+                mInputViewDisplayKey = desiredDisplayKey
                 keyboardManagerBoundToSecondary = false
             } else if (keyboardManagerBoundToSecondary) {
                 rebindPrimaryKeyboardManager()

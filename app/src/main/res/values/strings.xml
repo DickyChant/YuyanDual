@@ -224,12 +224,39 @@
     <string name="keyboard_style_mod_google">谷歌</string>
     <string name="keyboard_style_mod_samsung">三星</string>
 
-    <!-- 新增：双屏设置 -->
-    <string name="setting_dual_screen">双屏</string>
-    <string name="dual_force_fullscreen_primary">主屏激活时强制全屏</string>
-    <string name="dual_force_fullscreen_primary_tips">开启时副屏全宽键盘使用黑色全屏底；关闭时仅底部透明键盘条</string>
+    <!-- 新增：双屏与触控板设置 -->
+    <string name="setting_dual_screen">双屏与触控板</string>
+    <string name="dual_force_fullscreen_primary">主屏激活时全屏黑底</string>
+    <string name="dual_force_fullscreen_primary_tips">开启时主屏输入会在副屏覆盖全屏黑底；关闭时仅底部透明键盘条，保留副屏应用可见</string>
     <string name="dual_pin_keyboard_presentation">固定使用副屏 Presentation 键盘</string>
-    <string name="dual_pin_keyboard_presentation_tips">有第二块屏时始终在该屏显示键盘（不限于主屏宽度≥1920 的启发式）</string>
+    <string name="dual_pin_keyboard_presentation_tips">有第二块屏时始终在副屏显示键盘（不限于主屏宽度≥1920 的启发式）</string>
+    <string name="dual_lower_panel_compact_ratio">副屏/下屏应用输入高度</string>
+    <string name="dual_always_show_soft_keyboard">外接控制器/硬件键时保持显示软键盘</string>
+    <string name="dual_always_show_soft_keyboard_tips">防止手柄或外设导致系统自动隐藏屏幕键盘</string>
+    <string name="trackpad_pointer_sensitivity">触控板指针灵敏度</string>
+    <string name="trackpad_top_mini_strip">全屏键盘顶部显示快捷触控条</string>
+    <string name="trackpad_top_mini_strip_tips">开启全屏黑底时，利用键盘上方空闲区域作为对屏指针触控条</string>
+    <string name="trackpad_enable_pointer_service">开启对屏指针无障碍服务</string>
+    <string name="trackpad_enable_pointer_service_tips">用于用当前屏幕触控板控制另一块屏幕（无需 Root），同时精准识别下屏输入框</string>
+    <string name="trackpad_pointer_service_enabled">对屏指针服务已开启</string>
+    <string name="trackpad_pointer_service_disabled">对屏指针服务未开启（点击前往系统无障碍设置开启）</string>
+    <string name="trackpad_launch_standalone">打开独立触控板</string>
+    <string name="trackpad_launch_standalone_tips">无输入框时也可将当前屏幕作为另一块屏幕的触控板使用</string>
+    <string name="trackpad_tile_label">双屏触控板</string>
+    <string name="trackpad_mode_cursor">文本光标</string>
+    <string name="trackpad_mode_pointer">对屏指针</string>
+    <string name="trackpad_accessibility_description">允许 YuyanDual 将一块屏幕作为另一块屏幕的虚拟触控板，并检测焦点输入框所在屏幕以避免遮挡副屏应用。</string>
+
+    <!-- 通用 Rime 方案管理 -->
+    <string name="rime_schema_manage">Rime 方案管理</string>
+    <string name="rime_schema_manage_tips">启用任意内置或外部导入的 Rime 方案参与地球键切换</string>
+    <string name="rime_deploy_now">重新部署 Rime 词库</string>
+    <string name="rime_deploy_now_tips">修改或放入外部 rime 目录中的自定义方案后点击部署</string>
+    <string name="rime_import_zip">导入 Rime 方案包 (.zip)</string>
+    <string name="rime_import_zip_tips">解压到应用 Rime 目录并自动重新部署</string>
+    <string name="rime_deploy_success">Rime 方案部署完成</string>
+    <string name="rime_deploy_failed">Rime 部署失败：%1$s</string>
+    <string name="rime_dir_path_tips">外部 Rime 目录：%1$s</string>
 
     <string name="multilingual_input_setting">多语言输入</string>
     <string name="japanese_multilingual_cycle">中/英/日三键循环</string>

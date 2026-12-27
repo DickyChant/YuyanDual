@@ -24,6 +24,8 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
     inner class Internal : ManagedPreferenceInternal(sharedPreferences) {
         val pinyinModeRime = string("input_method_pinyin_mode_rime", CustomConstant.SCHEMA_ZH_T9) //拼音输入模式记录，记录引擎
         val japaneseRimeSchema = string("input_method_japanese_rime_schema", CustomConstant.SCHEMA_JP)
+        val activeExtraRimeSchema = string("active_extra_rime_schema", CustomConstant.SCHEMA_JP)
+        val enabledExtraRimeSchemas = string("enabled_extra_rime_schemas", "")
         val inputDefaultMode = int("input_default_method_mode", InputModeSwitcherManager.MODE_T9_CHINESE)   //默认输入法类型
         val inputMethodPinyinMode = int("input_method_pinyin_mode", InputModeSwitcherManager.MODE_T9_CHINESE)  // 保存中文输入法类型
         val dataDictVersion = int("rime_dict_data_version", 0)  //缓存rime词库版本号,用于校验是否覆盖词库文件
@@ -224,7 +226,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val dualForceFullscreenPrimary = switch(
             R.string.dual_force_fullscreen_primary,
             "dual_force_fullscreen_primary",
-            true,
+            false,
             R.string.dual_force_fullscreen_primary_tips
         )
         val dualPinKeyboardOnPresentationDisplay = switch(
@@ -232,6 +234,35 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             "dual_pin_keyboard_presentation",
             false,
             R.string.dual_pin_keyboard_presentation_tips
+        )
+        val lowerPanelCompactRatio = int(
+            R.string.dual_lower_panel_compact_ratio,
+            "dual_lower_panel_compact_ratio",
+            38,
+            25,
+            65,
+            "%",
+            defaultLabel = R.string.system_default
+        )
+        val dualAlwaysShowSoftKeyboard = switch(
+            R.string.dual_always_show_soft_keyboard,
+            "dual_always_show_soft_keyboard",
+            true,
+            R.string.dual_always_show_soft_keyboard_tips
+        )
+        val trackpadPointerSensitivity = int(
+            R.string.trackpad_pointer_sensitivity,
+            "trackpad_pointer_sensitivity",
+            16,
+            5,
+            40,
+            ""
+        )
+        val trackpadTopMiniStrip = switch(
+            R.string.trackpad_top_mini_strip,
+            "trackpad_top_mini_strip",
+            false,
+            R.string.trackpad_top_mini_strip_tips
         )
     }
 
