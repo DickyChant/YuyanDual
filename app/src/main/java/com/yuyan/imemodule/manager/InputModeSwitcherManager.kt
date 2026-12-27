@@ -4,6 +4,7 @@ import android.view.inputmethod.EditorInfo
 import com.yuyan.imemodule.application.CustomConstant
 import com.yuyan.imemodule.prefs.AppPrefs.Companion.getInstance
 import com.yuyan.imemodule.keyboard.KeyboardManager
+import com.yuyan.inputmethod.RimeSchemaRegistry
 import com.yuyan.inputmethod.core.Kernel
 
 /**
@@ -159,8 +160,9 @@ object InputModeSwitcherManager {
      */
     private const val MASK_LANGUAGE_EN = 0x0020
 
-    /** 日语（Rime 罗马字等），与英文共用 QWERTY 布局位 */
+    /** 任意扩展 Rime 方案（日语、韩语、注音、五笔、仓颉或用户自定义 Rime 方案），共用 QWERTY 布局位 */
     private const val MASK_LANGUAGE_JP = 0x0030
+    private const val MASK_LANGUAGE_EXTRA_RIME = MASK_LANGUAGE_JP
 
     /**
      * 第5位指明软键盘当前的状态，比如高（大写），低（小写）。
@@ -304,16 +306,27 @@ object InputModeSwitcherManager {
                 else -> if (isJapanese) MODE_JP_LOWER else MODE_SKB_ENGLISH_LOWER
             }
         } else if (USER_DEF_KEYCODE_LANG_2 == userKey) {
-            newInputMode = if (getInstance().input.japaneseMultilingualCycle.getValue()) {
+            val extraSchemas = RimeSchemaRegistry.getEnabledExtraSchemaIds()
+            newInputMode = if (extraSchemas.isNotEmpty()) {
                 when {
                     isChinese -> {
                         isChineseMode = false
                         MODE_SKB_ENGLISH_LOWER
                     }
-                    isEnglish -> MODE_JP_LOWER
+                    isEnglish -> {
+                        getInstance().internal.activeExtraRimeSchema.setValue(extraSchemas.first())
+                        MODE_JP_LOWER
+                    }
                     isJapanese -> {
-                        isChineseMode = true
-                        getInstance().internal.inputMethodPinyinMode.getValue()
+                        val currentId = getInstance().internal.activeExtraRimeSchema.getValue()
+                        val idx = extraSchemas.indexOf(currentId)
+                        if (idx >= 0 && idx + 1 < extraSchemas.size) {
+                            getInstance().internal.activeExtraRimeSchema.setValue(extraSchemas[idx + 1])
+                            MODE_JP_LOWER
+                        } else {
+                            isChineseMode = true
+                            getInstance().internal.inputMethodPinyinMode.getValue()
+                        }
                     }
                     else -> getInstance().internal.inputMethodPinyinMode.getValue()
                 }
@@ -321,6 +334,7 @@ object InputModeSwitcherManager {
                 isChineseMode = false
                 MODE_SKB_ENGLISH_LOWER
             } else {
+                isChineseMode = true
                 getInstance().internal.inputMethodPinyinMode.getValue()
             }
         } else if (USER_DEF_KEYCODE_NUMBER_5 == userKey) {
@@ -414,7 +428,18 @@ object InputModeSwitcherManager {
         get() = mInputMode and MASK_LANGUAGE == MASK_LANGUAGE_EN
 
     val isJapanese: Boolean
-        get() = mInputMode and MASK_LANGUAGE == MASK_LANGUAGE_JP
+        get() = mInputMode and MASK_LANGUAGE == MASK_LANGUAGE_EXTRA_RIME
+
+    val isExtraRimeSchema: Boolean
+        get() = isJapanese
+
+    fun switchToExtraRimeSchema(schemaId: String) {
+        if (schemaId.isBlank()) return
+        isChineseMode = false
+        getInstance().internal.activeExtraRimeSchema.setValue(schemaId)
+        saveInputMode(MODE_JP_LOWER)
+        KeyboardManager.instance.switchKeyboard()
+    }
 
     /** 与英文类似的拉丁键盘大写/候选样式（用于 RimeEngine、键盘绘制） */
     val useLatinRimeCandidateCasing: Boolean
@@ -479,7 +504,9 @@ object InputModeSwitcherManager {
         } else if (isJapanese) {
             val charCase = mInputMode and MASK_CASE
             mToggleStates.charCase = charCase
-            Kernel.initImeSchema(getInstance().internal.japaneseRimeSchema.getValue())
+            val schemaId = getInstance().internal.activeExtraRimeSchema.getValue()
+                .ifBlank { getInstance().internal.japaneseRimeSchema.getValue() }
+            Kernel.initImeSchema(schemaId)
         } else {
             Kernel.initImeSchema(getInstance().internal.pinyinModeRime.getValue())
         }

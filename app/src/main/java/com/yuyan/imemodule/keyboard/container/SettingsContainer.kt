@@ -24,6 +24,7 @@ import com.yuyan.imemodule.utils.KeyboardLoaderUtil
 import com.yuyan.imemodule.keyboard.InputView
 import com.yuyan.imemodule.keyboard.KeyboardManager
 import com.yuyan.imemodule.manager.layout.CustomGridLayoutManager
+import com.yuyan.inputmethod.RimeSchemaRegistry
 import splitties.dimensions.dp
 import java.util.Collections
 import java.util.LinkedList
@@ -183,9 +184,28 @@ class SettingsContainer(context: Context, inputView: InputView) : BaseContainer(
                 SkbMenuMode.PinyinStroke
             )
         )
+        // Surface all discovered extra / custom Rime schemas (Japanese, Korean, Wubi, Cangjie, custom...)
+        val extraSchemas = RimeSchemaRegistry.discoverExtraSchemas()
+        val extraSchemaByPos = HashMap<Int, String>()
+        for (schema in extraSchemas) {
+            extraSchemaByPos[funItems.size] = schema.id
+            funItems.add(
+                SkbFunItem(
+                    schema.name,
+                    R.drawable.ic_menu_language,
+                    SkbMenuMode.SwitchKeyboard
+                )
+            )
+        }
         val adapter = MenuAdapter(context, funItems)
         adapter.setOnItemClickLitener { _: RecyclerView.Adapter<*>?, _: View?, position: Int ->
-            onKeyboardMenuClick(funItems[position])
+            val extraId = extraSchemaByPos[position]
+            if (extraId != null) {
+                inputView.resetToIdleState()
+                InputModeSwitcherManager.switchToExtraRimeSchema(extraId)
+            } else {
+                onKeyboardMenuClick(funItems[position])
+            }
         }
         mRVMenuLayout!!.setAdapter(adapter)
     }

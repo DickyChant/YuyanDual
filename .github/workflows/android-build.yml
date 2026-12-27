@@ -40,8 +40,18 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
 
+      - name: Precompile bundled Rime schemas
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends librime-bin
+          chmod +x scripts/build-rime-assets.sh
+          ./scripts/build-rime-assets.sh app/src/main/assets/rime --prune-raw-dicts
+
       - name: Gradle wrapper
         run: chmod +x gradlew
+
+      - name: Run unit tests
+        run: ./gradlew :app:testDualscreenDebugUnitTest --stacktrace --no-daemon
 
       - name: Assemble dualscreen release
         run: ./gradlew :app:assembleDualscreenRelease --stacktrace --no-daemon
