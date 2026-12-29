@@ -5,8 +5,7 @@ import android.view.Display
 
 /**
  * Shared state bridge updated by the optional [DualScreenPointerService] (AccessibilityService)
- * so [ImeService] knows which display owns the currently focused editable field even on Android
- * ROMs that route IME windows to [Display.DEFAULT_DISPLAY].
+ * and [ImeService] so display routing has accurate focus state and live diagnostics.
  */
 object DualScreenFocusState {
     private const val STALE_MS = 15_000L
@@ -19,6 +18,9 @@ object DualScreenFocusState {
 
     @Volatile
     var isAccessibilityPointerActive: Boolean = false
+
+    @Volatile
+    var lastRoutingDiagnostics: String = "No input session recorded yet."
 
     fun reportFocusedDisplay(displayId: Int) {
         if (displayId != Display.INVALID_DISPLAY) {

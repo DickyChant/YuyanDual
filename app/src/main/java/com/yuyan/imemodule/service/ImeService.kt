@@ -60,6 +60,7 @@ class ImeService : InputMethodService() {
     private var lastDisplayState: EnvironmentSingleton.DisplayState? = null
     private var lastAppliedMetricsKey: String? = null
     private var mInputViewDisplayKey: String? = null
+    private var lastSecondaryError: String = "none"
 
     /** 副屏 [InputView] 构造时会抢占 [KeyboardManager]；仅在从副屏回到主屏时做一次 [rebindPrimaryKeyboardManager]，避免每次 [onStartInputView] 都 clear+重绑导致上屏/Rime 状态被清空。 */
     private var keyboardManagerBoundToSecondary = false
@@ -186,20 +187,25 @@ class ImeService : InputMethodService() {
     }
 
     /**
-     * Find an active secondary display distinct from DEFAULT_DISPLAY and the currently focused
-     * editor's display. Checks DISPLAY_CATEGORY_PRESENTATION first, then falls back to all
-     * active displays for dual-screen ROMs whose secondary panel omits FLAG_PRESENTATION.
+     * Find an opposite active display distinct from [currentWindowDisplayId].
+     * Checks DISPLAY_CATEGORY_PRESENTATION first (matching upstream working behavior),
+     * then falls back to all active displays without hardcoding which displayId is primary.
      */
     private fun findSecondaryDisplay(currentWindowDisplayId: Int?): Display? {
         val dm = displayManager ?: getSystemService(DisplayManager::class.java) ?: return null
-        val isEligible: (Display) -> Boolean = { d ->
-            d.displayId != Display.DEFAULT_DISPLAY &&
-                d.state != Display.STATE_OFF &&
-                (currentWindowDisplayId == null || d.displayId != currentWindowDisplayId)
-        }
         val presentationDisplays = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
-        presentationDisplays?.firstOrNull(isEligible)?.let { return it }
-        return dm.displays?.firstOrNull(isEligible)
+        // First: presentation display distinct from current IME window display
+        presentationDisplays?.firstOrNull { d ->
+            d.state != Display.STATE_OFF &&
+                (currentWindowDisplayId == null || d.displayId != currentWindowDisplayId)
+        }?.let { return it }
+        // Fallback: any active display distinct from current IME window display
+        dm.displays?.firstOrNull { d ->
+            d.state != Display.STATE_OFF &&
+                (currentWindowDisplayId == null || d.displayId != currentWindowDisplayId)
+        }?.let { return it }
+        // Final fallback matching upstream d0a2dc8 if currentWindowDisplayId was ambiguous
+        return presentationDisplays?.firstOrNull { it.state != Display.STATE_OFF }
     }
 
     private fun inferSecondaryDisplayState(dm: android.util.DisplayMetrics, forceFull: Boolean): EnvironmentSingleton.DisplayState {
@@ -249,9 +255,11 @@ class ImeService : InputMethodService() {
             secondaryInputView = secondaryPresentation!!.inputView
             secondaryInputView!!.attachPopupComponent()
             secondaryInputView!!.onStartInputView(editorInfo, restarting)
+            lastSecondaryError = "none"
             return true
         } catch (t: Throwable) {
-            Log.e(logTag, "tryShowSecondary: failed", t)
+            lastSecondaryError = "${t.javaClass.simpleName}: ${t.message}"
+            Log.e(logTag, "tryShowSecondary: failed on display ${second.displayId}", t)
             secondaryPresentation = null
             secondaryInputView = null
             return false
@@ -320,33 +328,44 @@ class ImeService : InputMethodService() {
         } catch (_: Throwable) {
             widthPx
         }
+        val effectiveCurrentWidth = maxOf(widthPx, physicalWidthPx)
         val isLandscapeCurrent = widthPx > heightPx
-        val isOnSecondaryWindow = currentDisplayId != null && currentDisplayId != Display.DEFAULT_DISPLAY
 
-        // 结合真实 displayId、可选无障碍焦点屏幕检测、屏幕方向与副屏存在状态判断目标显示模式
+        // 查找对侧可用副屏（不假设主屏一定为 displayId=0，兼容各类双屏 ROM）
         val secondaryDisplay = findSecondaryDisplay(currentDisplayId)
         val hasPresentationDisplay = secondaryDisplay != null
-        val focusedAppDisplayId = DualScreenFocusState.getRecentFocusedDisplayId()
-        val isTypingInSecondaryApp = isOnSecondaryWindow ||
-            (secondaryDisplay != null && focusedAppDisplayId == secondaryDisplay.displayId)
-
-        val pinKeyboardOnSecondary = getInstance().dualScreen.dualPinKeyboardOnPresentationDisplay.getValue()
-        // 主屏激活且存在副屏时，默认在副屏显示键盘（不因系统栏裁切导致 widthPixels < 1920 而失效）
-        val heuristicFullscreen = hasPresentationDisplay && !isOnSecondaryWindow && maxOf(widthPx, physicalWidthPx) >= 1920
-        val shouldUsePresentation = hasPresentationDisplay && !isOnSecondaryWindow && (pinKeyboardOnSecondary || heuristicFullscreen)
-
-        val secondaryMetrics = if (shouldUsePresentation) {
+        val secondaryMetrics = if (secondaryDisplay != null) {
             try {
-                createDisplayContext(secondaryDisplay!!).resources.displayMetrics
+                createDisplayContext(secondaryDisplay).resources.displayMetrics
             } catch (_: Throwable) {
                 null
             }
         } else null
+        val secondaryPhysicalWidth = try {
+            secondaryDisplay?.mode?.physicalWidth ?: secondaryMetrics?.widthPixels ?: 0
+        } catch (_: Throwable) {
+            secondaryMetrics?.widthPixels ?: 0
+        }
+        val effectiveSecondaryWidth = maxOf(secondaryMetrics?.widthPixels ?: 0, secondaryPhysicalWidth)
+
+        // 判断当前窗口是否在“下屏/小副屏”上（仅当 displayId != DEFAULT_DISPLAY 且并非更大主屏时）
+        val isCurrentSmallerSecondary = currentDisplayId != null &&
+            currentDisplayId != Display.DEFAULT_DISPLAY &&
+            effectiveCurrentWidth < 1920 &&
+            (effectiveSecondaryWidth == 0 || effectiveCurrentWidth <= effectiveSecondaryWidth)
+        val focusedAppDisplayId = DualScreenFocusState.getRecentFocusedDisplayId()
+        val isTypingInSecondaryApp = isCurrentSmallerSecondary ||
+            (secondaryDisplay != null && focusedAppDisplayId == secondaryDisplay.displayId)
+
+        val pinKeyboardOnSecondary = getInstance().dualScreen.dualPinKeyboardOnPresentationDisplay.getValue()
+        // 上屏/主屏输入且存在另一块活跃屏幕时，默认将键盘放到副屏/下屏
+        val heuristicWideUpper = hasPresentationDisplay && !isCurrentSmallerSecondary && effectiveCurrentWidth >= 1920
+        val shouldUsePresentation = hasPresentationDisplay && !isCurrentSmallerSecondary && (pinKeyboardOnSecondary || heuristicWideUpper)
 
         val dualForceFull = getInstance().dualScreen.dualForceFullscreenPrimary.getValue()
         // 当焦点输入框本身就在副屏/下屏应用内时，绝对不覆盖全屏黑底，保持应用可见
         val forceFull = !isTypingInSecondaryApp && shouldUsePresentation && dualForceFull && (
-            heuristicFullscreen || (secondaryMetrics != null && secondaryMetrics.widthPixels >= 1920)
+            heuristicWideUpper || effectiveSecondaryWidth >= 1920
         )
         EnvironmentSingleton.instance.forceFullOnSecondary = forceFull
 
@@ -374,6 +393,21 @@ class ImeService : InputMethodService() {
             dismissSecondary()
             false
         }
+
+        // Record live display-routing diagnostics viewable in Settings -> 双屏与触控板
+        val dmDiag = displayManager ?: getSystemService(DisplayManager::class.java)
+        val presSummary = dmDiag?.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
+            ?.joinToString(",") { "${it.displayId}(${it.mode?.physicalWidth}x${it.mode?.physicalHeight},s=${it.state})" }
+            ?: "none"
+        val allSummary = dmDiag?.displays
+            ?.joinToString(",") { "${it.displayId}(${it.mode?.physicalWidth}x${it.mode?.physicalHeight},s=${it.state})" }
+            ?: "none"
+        DualScreenFocusState.lastRoutingDiagnostics =
+            "pkg=${editorInfo.packageName} winDisp=$currentDisplayId (${widthPx}x${heightPx},physW=$physicalWidthPx)\n" +
+            "pres=[$presSummary] all=[$allSummary]\n" +
+            "pin=$pinKeyboardOnSecondary focusDisp=$focusedAppDisplayId smallerSec=$isCurrentSmallerSecondary " +
+            "shouldPres=$shouldUsePresentation targetSec=${secondaryDisplay?.displayId} shownSec=$shownOnSecondary\n" +
+            "state=${targetState.name} forceFull=$forceFull err=$lastSecondaryError"
 
         if (shownOnSecondary) {
             keyboardManagerBoundToSecondary = true

@@ -1,15 +1,20 @@
 package com.yuyan.imemodule.ui.fragment
 
 import android.app.ActivityOptions
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.provider.Settings
 import android.view.Display
+import android.widget.Toast
 import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
 import com.yuyan.imemodule.R
 import com.yuyan.imemodule.prefs.AppPrefs
+import com.yuyan.imemodule.service.DualScreenFocusState
 import com.yuyan.imemodule.service.DualScreenPointerService
 import com.yuyan.imemodule.ui.activity.TrackpadActivity
 import com.yuyan.imemodule.ui.fragment.base.ManagedPreferenceFragment
@@ -17,6 +22,7 @@ import com.yuyan.imemodule.ui.fragment.base.ManagedPreferenceFragment
 class DualScreenSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance().dualScreen) {
 
     private var pointerServicePref: Preference? = null
+    private var diagnosticsPref: Preference? = null
 
     override fun onPreferenceUiCreated(screen: PreferenceScreen) {
         val ctx = requireContext()
@@ -54,18 +60,34 @@ class DualScreenSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstanc
             }
         }
         screen.addPreference(launchTrackpadPref)
-        refreshPointerStatus()
+
+        val diagPref = Preference(ctx).apply {
+            title = "双屏路由诊断（点击复制）"
+            isIconSpaceReserved = false
+            setOnPreferenceClickListener {
+                val text = DualScreenFocusState.lastRoutingDiagnostics
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("YuyanDual Diagnostics", text))
+                Toast.makeText(ctx, "已复制诊断信息", Toast.LENGTH_SHORT).show()
+                true
+            }
+        }
+        diagnosticsPref = diagPref
+        screen.addPreference(diagPref)
+
+        refreshStatus()
     }
 
     override fun onResume() {
         super.onResume()
-        refreshPointerStatus()
+        refreshStatus()
     }
 
-    private fun refreshPointerStatus() {
+    private fun refreshStatus() {
         pointerServicePref?.setSummary(
             if (DualScreenPointerService.isRunning) R.string.trackpad_pointer_service_enabled
             else R.string.trackpad_pointer_service_disabled
         )
+        diagnosticsPref?.summary = DualScreenFocusState.lastRoutingDiagnostics
     }
 }
