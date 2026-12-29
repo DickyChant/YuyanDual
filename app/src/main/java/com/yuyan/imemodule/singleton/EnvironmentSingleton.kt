@@ -70,10 +70,12 @@ class EnvironmentSingleton private constructor() {
         isLandscape = mScreenHeight <= mScreenWidth
         val screenWidthVertical = min(dm.widthPixels, dm.heightPixels)
 
-        // 键盘尺寸计算（不再考虑悬浮或单手占位）
+        val targetDensity = dm.density.coerceAtLeast(0.5f)
+        // 为左右外缘保留舒适边距（约 4dp），避免外侧按键紧贴屏幕边框/手柄摇杆
+        val outerEdgeInset = (4f * targetDensity).toInt()
         inputAreaWidth = if (isLandscape) mScreenWidth else screenWidthVertical
         holderWidth = 0
-        skbWidth = inputAreaWidth
+        skbWidth = (inputAreaWidth - outerEdgeInset * 2).coerceAtLeast(1)
 
         // 根据显示状态选择独立的高度比例；基于当前实际屏幕高度 mScreenHeight 计算，避免横屏溢出裁切
         val prefsInternal = AppPrefs.getInstance().internal
@@ -91,28 +93,27 @@ class EnvironmentSingleton private constructor() {
 
         val rawSkbHeight = (mScreenHeight * keyboardHeightRatio).toInt().coerceAtLeast(1)
 
-        // 候选栏高度改为基于键盘高度计算，并确保 键盘+候选区 总高度不超过当前屏幕高度
-        val candidatesHeightRatio = if (currentDisplayState == DisplayState.LowerPanelCompact) 0.085f else 0.1f
-        val candidateScale = AppPrefs.getInstance().keyboardSetting.candidateTextSize.getValue() / 100f
-        val maxTotalFactor = 1f + candidatesHeightRatio * candidateScale * 2.9f
-        val maxSkbHeight = (mScreenHeight / maxTotalFactor).toInt().coerceAtLeast(1)
-        skbHeight = min(rawSkbHeight, maxSkbHeight)
+        // 保证工具栏/候选栏有舒适的触控高度（>= 40dp 紧凑 / >= 44dp 常规），同时不超出屏幕总高
+        val minBarPx = ((if (currentDisplayState == DisplayState.LowerPanelCompact) 40f else 44f) * targetDensity).toInt()
+        val candidateScale = (AppPrefs.getInstance().keyboardSetting.candidateTextSize.getValue() / 100f).coerceIn(0.45f, 1.0f)
+        val scaledBarPx = (rawSkbHeight * 0.22f * (candidateScale / 0.55f).coerceIn(0.8f, 1.35f)).toInt()
+        heightForCandidatesArea = max(minBarPx, scaledBarPx).coerceAtMost((mScreenHeight * 0.22f).toInt().coerceAtLeast(minBarPx))
+        skbHeight = min(rawSkbHeight, (mScreenHeight - heightForCandidatesArea).coerceAtLeast(1))
 
-        heightForcomposing = (skbHeight * candidatesHeightRatio * candidateScale).toInt()
-        heightForCandidates = (heightForcomposing * 1.9).toInt()
-        heightForCandidatesArea = (heightForcomposing * 2.9).toInt()
+        heightForcomposing = (heightForCandidatesArea * 0.34f).toInt().coerceAtLeast(1)
+        heightForCandidates = (heightForCandidatesArea - heightForcomposing).coerceAtLeast(1)
         // 使用目标屏幕的 DisplayMetrics density 换算 sp，避免双屏 DPI 不同导致候选字号偏移
-        val targetDensity = dm.density.coerceAtLeast(0.5f)
-        composingTextSize = heightForcomposing / (targetDensity + 1f)
-        candidateTextSize = heightForCandidates / (targetDensity + 1f)
+        composingTextSize = (heightForcomposing / targetDensity * 0.72f).coerceIn(10f, 18f)
+        candidateTextSize = (heightForCandidates / targetDensity * 0.62f).coerceIn(15f, 24f)
         heightForFullDisplayBar = 0
         heightForKeyboardMove = 0
 
-        val keyboardFontSizeRatio = prefs.keyboardFontSize.getValue()/100f
-        keyTextSize = (skbHeight * 0.06f * keyboardFontSizeRatio).toInt()
-        keyTextSmallSize = (skbHeight * 0.04f * keyboardFontSizeRatio).toInt()
-        keyXMargin = (prefs.keyXMargin.getValue() / 1000f * skbWidth).toInt()
-        keyYMargin = (prefs.keyYMargin.getValue() / 1000f * skbHeight).toInt()
+        // 按键主字号占单行高度 ~42%（对标 Gboard 清晰易读），副标占 ~18%
+        val keyboardFontSizeRatio = prefs.keyboardFontSize.getValue() / 100f
+        keyTextSize = (skbHeight * 0.105f * keyboardFontSizeRatio).toInt().coerceAtLeast((15f * targetDensity).toInt())
+        keyTextSmallSize = (skbHeight * 0.044f * keyboardFontSizeRatio).toInt().coerceAtLeast((9f * targetDensity).toInt())
+        keyXMargin = ((prefs.keyXMargin.getValue() / 2600f) * skbWidth).toInt().coerceAtLeast((2f * targetDensity).toInt())
+        keyYMargin = ((prefs.keyYMargin.getValue() / 1800f) * skbHeight).toInt().coerceAtLeast((3f * targetDensity).toInt())
         inputAreaHeight = min(skbHeight + heightForCandidatesArea, mScreenHeight)
     }
 

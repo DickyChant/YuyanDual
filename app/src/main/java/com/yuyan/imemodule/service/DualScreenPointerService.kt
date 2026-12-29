@@ -64,45 +64,28 @@ class DualScreenPointerService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val type = event.eventType
-        if (type == AccessibilityEvent.TYPE_VIEW_FOCUSED ||
-            type == AccessibilityEvent.TYPE_VIEW_CLICKED ||
-            type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-        ) {
+        if (type == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
             val source = event.source
-            val displayId = try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    source?.window?.displayId ?: resolveFocusedDisplayFromWindows()
-                } else {
-                    Display.DEFAULT_DISPLAY
+            try {
+                // Only record focused display when an editable input field actually takes focus;
+                // ignoring random clicks on a launcher prevents misrouting upper-screen typing.
+                if (source?.isEditable == true) {
+                    val displayId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        source.window?.displayId ?: Display.INVALID_DISPLAY
+                    } else {
+                        Display.DEFAULT_DISPLAY
+                    }
+                    if (displayId != Display.INVALID_DISPLAY) {
+                        DualScreenFocusState.reportFocusedDisplay(displayId)
+                    }
                 }
             } catch (_: Throwable) {
-                Display.INVALID_DISPLAY
             } finally {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     @Suppress("DEPRECATION")
                     try { source?.recycle() } catch (_: Throwable) {}
                 }
             }
-            if (displayId != Display.INVALID_DISPLAY) {
-                DualScreenFocusState.reportFocusedDisplay(displayId)
-            }
-        }
-    }
-
-    private fun resolveFocusedDisplayFromWindows(): Int {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return Display.DEFAULT_DISPLAY
-        return try {
-            val allWindows = windowsOnAllDisplays
-            for (i in 0 until allWindows.size()) {
-                val dispId = allWindows.keyAt(i)
-                val list = allWindows.valueAt(i) ?: continue
-                if (list.any { it.isFocused && it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }) {
-                    return dispId
-                }
-            }
-            Display.INVALID_DISPLAY
-        } catch (_: Throwable) {
-            Display.INVALID_DISPLAY
         }
     }
 

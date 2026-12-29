@@ -42,7 +42,7 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
     val skbStyleMode = list(
         R.string.keyboard_style_mod,
         "keyboard_style_mod",
-        SkbStyleMode.Yuyan,
+        SkbStyleMode.Google,
         SkbStyleMode,
         listOf(
             SkbStyleMode.Yuyan,
@@ -133,10 +133,10 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
             R.string.keyboard_key_margin,
             R.string.key_horizontal_margin,
             "keyboard_key_margin_x",
-            10,
+            14,
             R.string.key_vertical_margin,
             "keyboard_key_margin_y",
-            20,
+            22,
             0,
             100,
             "",
@@ -151,7 +151,7 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
     val keyRadius = int(
         R.string.key_radius,
         "key_radius",
-        20,
+        8,
         0,
         60,
         "dp"

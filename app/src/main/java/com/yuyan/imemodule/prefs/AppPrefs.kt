@@ -36,7 +36,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         // 四种显示状态的独立键盘高度比例
         val heightRatioPrimaryPortrait = float("keyboard_height_ratio_primary_portrait", 0.45f)
         val heightRatioSecondaryPortrait = float("keyboard_height_ratio_secondary_portrait", 0.5f)
-        val heightRatioSecondaryLandscape = float("keyboard_height_ratio_secondary_landscape", 0.5f)
+        val heightRatioSecondaryLandscape = float("keyboard_height_ratio_secondary_landscape", 0.56f)
         // 全屏状态默认比例为 0.7；>0 则使用用户自定义比例
         val heightRatioSecondaryFullscreen = float("keyboard_height_ratio_secondary_fullscreen", 0.7f)
         val keyboardModeFloat = bool("keyboard_mode_float", false)     // 悬浮模式
@@ -232,13 +232,13 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val dualPinKeyboardOnPresentationDisplay = switch(
             R.string.dual_pin_keyboard_presentation,
             "dual_pin_keyboard_presentation",
-            false,
+            true,
             R.string.dual_pin_keyboard_presentation_tips
         )
         val lowerPanelCompactRatio = int(
             R.string.dual_lower_panel_compact_ratio,
             "dual_lower_panel_compact_ratio",
-            38,
+            42,
             25,
             65,
             "%",

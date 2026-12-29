@@ -28,8 +28,20 @@ import splitties.views.padding
 class CandidatesMenuAdapter(context: Context?) : RecyclerView.Adapter<CandidatesMenuAdapter.SymbolHolder>() {
     private val inflater: LayoutInflater = LayoutInflater.from(context)
     private var mOnItemClickListener: OnRecyclerItemClickListener? = null
-    private var itemHeight: Int = (instance.heightForCandidatesArea * 0.8f).toInt()
-    private var mMenuPadding: Int = (instance.heightForCandidatesArea * 0.05f).toInt()
+    private var itemHeight: Int = instance.heightForCandidatesArea
+    private var mMenuPadding: Int = (instance.heightForCandidatesArea * 0.22f).toInt()
+    private var containerWidth: Int = 0
+
+    override fun onAttachedToRecyclerView(recyclerView: RecyclerView) {
+        super.onAttachedToRecyclerView(recyclerView)
+        recyclerView.addOnLayoutChangeListener { v, left, _, right, _, oldLeft, _, oldRight, _ ->
+            val newW = right - left
+            if (newW > 0 && newW != containerWidth && newW != (oldRight - oldLeft)) {
+                containerWidth = newW
+                notifyDataSetChanged()
+            }
+        }
+    }
     var items: List<SkbFunItem> = emptyList()
         set(value) {
             val diffResult = DiffUtil.calculateDiff(MyDiffCallback(field, value))
@@ -55,19 +67,23 @@ class CandidatesMenuAdapter(context: Context?) : RecyclerView.Adapter<Candidates
 
     override fun onBindViewHolder(holder: SymbolHolder, position: Int) {
         val item = items[position]
-        holder.entranceIconImageView?.padding = mMenuPadding
-        val layoutParams = holder.entranceIconImageView?.layoutParams
-        layoutParams?.width = itemHeight
-        layoutParams?.height = itemHeight
-        holder.entranceIconImageView?.setImageResource(item.funImgRecource)
-        val color = if (isSettingsMenuSelect(item)) activeTheme.accentKeyBackgroundColor else activeTheme.keyTextColor
-        holder.entranceIconImageView?.getDrawable()?.setTint(color)
-        if(ThemeManager.prefs.keyBorder.getValue()) {
-            val bg = GradientDrawable()
-            bg.setColor(activeTheme.keyBackgroundColor)
-            bg.shape = GradientDrawable.OVAL
-            holder.entranceIconImageView?.background = bg
+        val iv = holder.entranceIconImageView ?: return
+        iv.scaleType = ImageView.ScaleType.CENTER_INSIDE
+        iv.padding = mMenuPadding
+        val count = items.size.coerceAtLeast(1)
+        val slotW = if (containerWidth > 0) {
+            (containerWidth / count).coerceAtLeast(itemHeight)
+        } else {
+            itemHeight
         }
+        val layoutParams = iv.layoutParams
+        layoutParams?.width = slotW
+        layoutParams?.height = itemHeight
+        iv.layoutParams = layoutParams
+        iv.setImageResource(item.funImgRecource)
+        val color = if (isSettingsMenuSelect(item)) activeTheme.accentKeyBackgroundColor else activeTheme.keyTextColor
+        iv.drawable?.setTint(color)
+        iv.background = null
         if (mOnItemClickListener != null) {
             holder.itemView.setOnClickListener { v: View? ->
                 mOnItemClickListener!!.onItemClick(this, v, position)
@@ -120,8 +136,8 @@ class CandidatesMenuAdapter(context: Context?) : RecyclerView.Adapter<Candidates
     }
 
     fun notifyChanged() {
-        itemHeight = (instance.heightForCandidatesArea * 0.8f).toInt()
-        mMenuPadding = (instance.heightForCandidatesArea * 0.05f).toInt()
+        itemHeight = instance.heightForCandidatesArea
+        mMenuPadding = (instance.heightForCandidatesArea * 0.22f).toInt()
         notifyDataSetChanged()
     }
 }

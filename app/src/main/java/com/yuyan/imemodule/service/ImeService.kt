@@ -186,17 +186,20 @@ class ImeService : InputMethodService() {
     }
 
     /**
-     * Find an active secondary presentation display distinct from DEFAULT_DISPLAY and the
-     * currently focused editor's display (avoiding spawning a Presentation over the same screen).
+     * Find an active secondary display distinct from DEFAULT_DISPLAY and the currently focused
+     * editor's display. Checks DISPLAY_CATEGORY_PRESENTATION first, then falls back to all
+     * active displays for dual-screen ROMs whose secondary panel omits FLAG_PRESENTATION.
      */
     private fun findSecondaryDisplay(currentWindowDisplayId: Int?): Display? {
-        val dm = displayManager ?: getSystemService(DisplayManager::class.java)
-        val displays = dm?.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION) ?: return null
-        return displays.firstOrNull { d ->
+        val dm = displayManager ?: getSystemService(DisplayManager::class.java) ?: return null
+        val isEligible: (Display) -> Boolean = { d ->
             d.displayId != Display.DEFAULT_DISPLAY &&
                 d.state != Display.STATE_OFF &&
                 (currentWindowDisplayId == null || d.displayId != currentWindowDisplayId)
         }
+        val presentationDisplays = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
+        presentationDisplays?.firstOrNull(isEligible)?.let { return it }
+        return dm.displays?.firstOrNull(isEligible)
     }
 
     private fun inferSecondaryDisplayState(dm: android.util.DisplayMetrics, forceFull: Boolean): EnvironmentSingleton.DisplayState {
@@ -312,6 +315,11 @@ class ImeService : InputMethodService() {
 
         val widthPx = currentWindowMetrics.widthPixels
         val heightPx = currentWindowMetrics.heightPixels
+        val physicalWidthPx = try {
+            currentWindowDisplay?.mode?.physicalWidth ?: widthPx
+        } catch (_: Throwable) {
+            widthPx
+        }
         val isLandscapeCurrent = widthPx > heightPx
         val isOnSecondaryWindow = currentDisplayId != null && currentDisplayId != Display.DEFAULT_DISPLAY
 
@@ -323,9 +331,9 @@ class ImeService : InputMethodService() {
             (secondaryDisplay != null && focusedAppDisplayId == secondaryDisplay.displayId)
 
         val pinKeyboardOnSecondary = getInstance().dualScreen.dualPinKeyboardOnPresentationDisplay.getValue()
-        // 仅在存在副屏且当前窗口在宽屏主屏上时触发原宽屏启发式，避免单屏横屏误判
-        val heuristicFullscreen = hasPresentationDisplay && !isOnSecondaryWindow && widthPx >= 1920
-        val shouldUsePresentation = hasPresentationDisplay && (heuristicFullscreen || pinKeyboardOnSecondary)
+        // 主屏激活且存在副屏时，默认在副屏显示键盘（不因系统栏裁切导致 widthPixels < 1920 而失效）
+        val heuristicFullscreen = hasPresentationDisplay && !isOnSecondaryWindow && maxOf(widthPx, physicalWidthPx) >= 1920
+        val shouldUsePresentation = hasPresentationDisplay && !isOnSecondaryWindow && (pinKeyboardOnSecondary || heuristicFullscreen)
 
         val secondaryMetrics = if (shouldUsePresentation) {
             try {

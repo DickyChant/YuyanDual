@@ -103,11 +103,15 @@ open class TextKeyboard(context: Context?) : BaseKeyboardView(context){
 
     private fun refreshLanguageKeyVisual() {
         val langKey = mSoftKeyboard?.getKeyByCode(InputModeSwitcherManager.USER_DEF_KEYCODE_LANG_2) ?: return
-        langKey.stateId = when {
-            InputModeSwitcherManager.isChinese -> 0
-            InputModeSwitcherManager.isEnglish -> 1
-            InputModeSwitcherManager.isJapanese -> 3
-            else -> 0
+        langKey.stateId = if (skbStyleMode == SkbStyleMode.Google) {
+            2 // Clean Globe icon (matches Gboard); active language is shown on Spacebar
+        } else {
+            when {
+                InputModeSwitcherManager.isChinese -> 0
+                InputModeSwitcherManager.isEnglish -> 1
+                InputModeSwitcherManager.isJapanese -> 3
+                else -> 0
+            }
         }
         invalidateKey()
     }
@@ -172,17 +176,42 @@ open class TextKeyboard(context: Context?) : BaseKeyboardView(context){
             mNormalKeyTextSize = env.keyTextSize
             mNormalKeyTextSizeSmall = env.keyTextSmallSize
             val keyXMargin = mSoftKeyboard!!.keyXMargin
-            val keyYMargin = if(skbStyleMode == SkbStyleMode.Google && InputModeSwitcherManager.isQwert) mSoftKeyboard!!.keyYMargin * 1.5
-                else mSoftKeyboard!!.keyYMargin
+            val keyYMargin = mSoftKeyboard!!.keyYMargin
             for (softKeys in mSoftKeyboard!!.mKeyRows) {
                 for (softKey in softKeys) {
-                    canvas?.let { drawSoftKey(it, softKey, keyXMargin, keyYMargin.toInt()) }
+                    canvas?.let { drawSoftKey(it, softKey, keyXMargin, keyYMargin) }
                 }
             }
             mCanvas!!
         }
         mDrawPending = false
         mDirtyRect.setEmpty()
+    }
+
+    private fun isFunctionStyleKey(code: Int): Boolean {
+        return code == KeyEvent.KEYCODE_DEL ||
+            code == InputModeSwitcherManager.USER_DEF_KEYCODE_SHIFT_1 ||
+            code == InputModeSwitcherManager.USER_DEF_KEYCODE_SYMBOL_3 ||
+            code == InputModeSwitcherManager.USER_DEF_KEYCODE_NUMBER_5 ||
+            code == InputModeSwitcherManager.USER_DEF_KEYCODE_EMOJI_4 ||
+            code == InputModeSwitcherManager.USER_DEF_KEYCODE_EMOJI_8 ||
+            code == InputModeSwitcherManager.USER_DEF_KEYCODE_LANG_2 ||
+            code == InputModeSwitcherManager.USER_DEF_KEYCODE_RETURN_6 ||
+            code == InputModeSwitcherManager.USER_DEF_KEYCODE_LEFT_COMMA_13 ||
+            code == InputModeSwitcherManager.USER_DEF_KEYCODE_LEFT_PERIOD_14 ||
+            code == KeyEvent.KEYCODE_APOSTROPHE
+    }
+
+    private fun resolveSpacebarLabel(): String {
+        return when {
+            InputModeSwitcherManager.isChinese -> "拼音"
+            InputModeSwitcherManager.isEnglish -> "English"
+            InputModeSwitcherManager.isJapanese -> {
+                val id = AppPrefs.getInstance().internal.activeExtraRimeSchema.getValue()
+                if (id == "nihongo_romaji" || id.isBlank()) "日本語" else id
+            }
+            else -> ""
+        }
     }
 
     /**
@@ -194,87 +223,120 @@ open class TextKeyboard(context: Context?) : BaseKeyboardView(context){
      * @param keyYMargin 按键上下边间距
      */
     private fun drawSoftKey(canvas: Canvas, softKey: SoftKey, keyXMargin: Int, keyYMargin: Int) {
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val keyLeft = softKey.mLeft + keyXMargin
+        val keyTop = softKey.mTop + keyYMargin
+        val keyRight = softKey.mRight - keyXMargin
+        val keyBottom = softKey.mBottom - keyYMargin
+        val keyW = (keyRight - keyLeft).coerceAtLeast(1)
+        val keyH = (keyBottom - keyTop).coerceAtLeast(1)
+
         val bg = GradientDrawable()
         bg.shape = GradientDrawable.RECTANGLE
-        bg.cornerRadius = keyRadius.toFloat() // 设置圆角半径
-        bg.setBounds(softKey.mLeft + keyXMargin, softKey.mTop + keyYMargin, softKey.mRight - keyXMargin, softKey.mBottom - keyYMargin)
+        val radiusPx = (keyRadius * density).coerceAtMost(keyH * 0.45f)
+        val isEnterKey = softKey.code == KeyEvent.KEYCODE_ENTER
+        bg.cornerRadius = if (isEnterKey && skbStyleMode == SkbStyleMode.Google) keyH * 0.45f else radiusPx
+        bg.setBounds(keyLeft, keyTop, keyRight, keyBottom)
         if (softKey.pressed || (mService?.hasSelection == true && softKey.code == InputModeSwitcherManager.USER_DEF_KEYCODE_SELECT_MODE)) {
             bg.setColor(mActiveTheme.keyPressHighlightColor)
             bg.draw(canvas)
         } else if (isKeyBorder) {
-            val background = when (softKey.code) {
-                KeyEvent.KEYCODE_ENTER -> mActiveTheme.accentKeyBackgroundColor
-                KeyEvent.KEYCODE_SPACE-> mActiveTheme.functionKeyBackgroundColor
-                else  -> mActiveTheme.keyBackgroundColor
+            val background = when {
+                isEnterKey -> mActiveTheme.accentKeyBackgroundColor
+                isFunctionStyleKey(softKey.code) -> mActiveTheme.functionKeyBackgroundColor
+                else -> mActiveTheme.keyBackgroundColor
             }
             bg.setColor(background)
             bg.draw(canvas)
-        } else if(softKey.code == KeyEvent.KEYCODE_ENTER) {
-               bg.setColor(mActiveTheme.accentKeyBackgroundColor)
-               bg.shape = GradientDrawable.OVAL
-               val bgWidth = softKey.width() -  keyXMargin
-               val bgHeight = softKey.height() - keyYMargin
-               val radius = min(bgWidth, bgHeight)*3/4
-               val keyMarginX = (bgWidth - radius)/2
-               val keyMarginY = (bgHeight - radius)/2
-                bg.setBounds(softKey.mLeft + keyMarginX, softKey.mTop + keyMarginY, softKey.mRight - keyMarginX, softKey.mBottom - keyMarginY)
-                bg.draw(canvas)
+        } else if (isEnterKey) {
+            bg.setColor(mActiveTheme.accentKeyBackgroundColor)
+            bg.cornerRadius = keyH * 0.45f
+            bg.draw(canvas)
         }
-        val keyLabel = if(mService != null && (InputModeSwitcherManager.isEnglish || InputModeSwitcherManager.isJapanese)) {
-            if (InputModeSwitcherManager.isEnglishLower || InputModeSwitcherManager.isJapaneseLower ||
-                ((InputModeSwitcherManager.isEnglishUpperCase || InputModeSwitcherManager.isJapaneseUpperCase) && !DecodingInfo.isCandidatesListEmpty)) {
-                softKey.keyLabel.lowercase()
-            } else softKey.keyLabel
-        } else softKey.keyLabel
+
+        val isSpaceKey = softKey.code == KeyEvent.KEYCODE_SPACE
+        val rawLabel = when {
+            isSpaceKey && skbStyleMode == SkbStyleMode.Google -> resolveSpacebarLabel()
+            softKey.code == InputModeSwitcherManager.USER_DEF_KEYCODE_NUMBER_5 && skbStyleMode == SkbStyleMode.Google -> "?123"
+            else -> softKey.keyLabel
+        }
+        val keyLabel = if (mService != null && rawLabel.length == 1 && rawLabel[0] in 'A'..'Z') {
+            val keepUpper = (InputModeSwitcherManager.isEnglishUpperCase ||
+                InputModeSwitcherManager.isEnglishUpperLockCase ||
+                InputModeSwitcherManager.isJapaneseUpperCase ||
+                InputModeSwitcherManager.isJapaneseUpperLockCase) &&
+                !( (InputModeSwitcherManager.isEnglishUpperCase || InputModeSwitcherManager.isJapaneseUpperCase) && !DecodingInfo.isCandidatesListEmpty )
+            if (keepUpper) rawLabel else rawLabel.lowercase()
+        } else rawLabel
+
         val keyLabelSmall = softKey.getmKeyLabelSmall()
         val keyMnemonic = softKey.keyMnemonic
-        val keyIcon = if(skbStyleMode == SkbStyleMode.Google && softKey.code == 62) null else softKey.keyIcon
-        val weightHeigth = softKey.height() / 4f
-        val textColor = mActiveTheme.keyTextColor
+        val keyIcon = if (skbStyleMode == SkbStyleMode.Google && isSpaceKey) null else softKey.keyIcon
+        val textColor = if (isEnterKey) mActiveTheme.accentKeyTextColor else mActiveTheme.keyTextColor
+
+        // Top-right corner sub-label (subtle, like Gboard's superscript 1..0 & symbols)
         if (keyboardSymbol && !TextUtils.isEmpty(keyLabelSmall)) {
             mPaint.color = textColor
-            mPaint.setTypeface(Typeface.DEFAULT)
-            if(skbStyleMode == SkbStyleMode.Samsung)mPaint.alpha = 128
+            mPaint.alpha = if (skbStyleMode == SkbStyleMode.Yuyan) 165 else 135
+            mPaint.typeface = Typeface.DEFAULT
             mPaint.textSize = mNormalKeyTextSizeSmall.toFloat()
-            val x = when(prefs.skbStyleMode.getValue()){
-                SkbStyleMode.Yuyan -> softKey.mLeft + (softKey.width() - mPaint.measureText(keyLabelSmall)) / 2.0f
-                SkbStyleMode.Samsung -> softKey.mRight - mPaint.measureText(keyLabelSmall) - keyXMargin * 2
-                SkbStyleMode.Google -> softKey.mRight - mPaint.measureText(keyLabelSmall) - keyXMargin * 2
+            val subFm = mPaint.fontMetrics
+            val subW = mPaint.measureText(keyLabelSmall)
+            val padH = (4f * density)
+            val padTop = (2.5f * density)
+            val x = when (skbStyleMode) {
+                SkbStyleMode.Yuyan -> keyLeft + (keyW - subW) / 2.0f
+                SkbStyleMode.Samsung, SkbStyleMode.Google -> (keyRight - padH - subW).coerceAtLeast(keyLeft + padH)
             }
-            val y = softKey.mTop + weightHeigth * 1.1f
+            val y = keyTop + padTop - subFm.ascent
             canvas.drawText(keyLabelSmall, x, y, mPaint)
+            mPaint.alpha = 255
         }
+
         if (null != keyIcon) {
-            var  intrinsicWidth = keyIcon.intrinsicWidth
-            var  intrinsicHeight = keyIcon.intrinsicHeight
-            while(softKey.width() < intrinsicWidth || softKey.height() < intrinsicHeight){
-                intrinsicWidth /= 2
-                intrinsicHeight /= 2
-            }
-            val marginLeft = (softKey.width() - intrinsicWidth) / 2
-            val marginRight = softKey.width() - intrinsicWidth - marginLeft
-            val marginTop = (softKey.height() - intrinsicHeight) / 2
-            val marginBottom = softKey.height() - intrinsicHeight - marginTop
-            keyIcon.setTint(mActiveTheme.keyTextColor)
-            keyIcon.setBounds(softKey.mLeft + marginLeft, softKey.mTop + marginTop, softKey.mRight - marginRight, softKey.mBottom - marginBottom)
+            val maxIconH = (keyH * 0.48f).toInt().coerceAtLeast(1)
+            val maxIconW = (keyW * 0.56f).toInt().coerceAtLeast(1)
+            val iw = keyIcon.intrinsicWidth.coerceAtLeast(1)
+            val ih = keyIcon.intrinsicHeight.coerceAtLeast(1)
+            val scale = min(maxIconW.toFloat() / iw, maxIconH.toFloat() / ih).coerceAtMost(1.35f)
+            val drawW = (iw * scale).toInt().coerceAtLeast(1)
+            val drawH = (ih * scale).toInt().coerceAtLeast(1)
+            val iconLeft = keyLeft + (keyW - drawW) / 2
+            val iconTop = keyTop + (keyH - drawH) / 2
+            keyIcon.setTint(textColor)
+            keyIcon.setBounds(iconLeft, iconTop, iconLeft + drawW, iconTop + drawH)
             keyIcon.draw(canvas)
-        } else if (!TextUtils.isEmpty(keyLabel)) { //Label位于中间
+        } else if (!TextUtils.isEmpty(keyLabel)) {
             mPaint.color = textColor
-            if(keyboardFontBold) mPaint.typeface = Typeface.DEFAULT_BOLD
-            mPaint.textSize =  mNormalKeyTextSize.toFloat()
-            val x = softKey.mLeft + (softKey.width() - mPaint.measureText(keyLabel)) / 2.0f
-            val fontHeight = mFmi.bottom - mFmi.top
-            val y = if(keyLabelSmall.isEmpty()) (softKey.mTop + softKey.mBottom) / 2.0f + fontHeight
-            else  (softKey.mTop + softKey.mBottom) / 2.0f + fontHeight *1.5f
+            mPaint.alpha = if (isSpaceKey) 175 else 255
+            mPaint.typeface = if (keyboardFontBold && !isSpaceKey) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            val baseSize = when {
+                isSpaceKey -> mNormalKeyTextSize * 0.66f
+                keyLabel.length > 1 -> mNormalKeyTextSize * 0.72f
+                else -> mNormalKeyTextSize.toFloat()
+            }
+            mPaint.textSize = baseSize
+            val maxLabelWidth = (keyW - 6f * density).coerceAtLeast(8f)
+            while (mPaint.measureText(keyLabel) > maxLabelWidth && mPaint.textSize > 9f * density) {
+                mPaint.textSize *= 0.9f
+            }
+            val fm = mPaint.fontMetrics
+            val x = keyLeft + (keyW - mPaint.measureText(keyLabel)) / 2.0f
+            val centerY = (keyTop + keyBottom) / 2.0f
+            val y = centerY - (fm.ascent + fm.descent) / 2.0f
             canvas.drawText(keyLabel, x, y, mPaint)
+            mPaint.alpha = 255
         }
         if (keyboardMnemonic && !TextUtils.isEmpty(keyMnemonic)) {  //助记符位于中下方
             mPaint.color = textColor
+            mPaint.alpha = 150
             mPaint.typeface = Typeface.DEFAULT
-            mPaint.textSize = mNormalKeyTextSizeSmall.toFloat() * 0.7f
-            val x = softKey.mLeft + (softKey.width() - mPaint.measureText(keyMnemonic)) / 2.0f
-            val y = softKey.mTop + weightHeigth * 3 + weightHeigth / 2.0f
+            mPaint.textSize = mNormalKeyTextSizeSmall.toFloat() * 0.75f
+            val mnFm = mPaint.fontMetrics
+            val x = keyLeft + (keyW - mPaint.measureText(keyMnemonic)) / 2.0f
+            val y = keyBottom - (2f * density) - mnFm.descent
             canvas.drawText(keyMnemonic, x, y, mPaint)
+            mPaint.alpha = 255
         }
     }
 

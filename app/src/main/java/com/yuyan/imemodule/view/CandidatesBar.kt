@@ -195,7 +195,7 @@ class CandidatesBar(context: Context?, attrs: AttributeSet?) : RelativeLayout(co
             mLlContainer.addView(mFlowerType, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             mRVContainerMenu = RecyclerView(context).apply {
                 setItemAnimator(null)
-                layoutManager = CustomLinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, true)
+                layoutManager = CustomLinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false)
             }
             mCandidatesMenuAdapter = CandidatesMenuAdapter(context)
             mCandidatesMenuAdapter.setOnItemClickLitener { _: RecyclerView.Adapter<*>?, view: View?, position: Int ->
@@ -220,12 +220,18 @@ class CandidatesBar(context: Context?, attrs: AttributeSet?) : RelativeLayout(co
                 LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
             )
         }
-        var menuHeight = (instance.heightForCandidatesArea * 0.8).toInt()
+        val menuHeight = instance.heightForCandidatesArea
+        val sideBtnWidth = maxOf(menuHeight, dp(44))
+        val sidePad = (menuHeight * 0.22f).toInt().coerceAtLeast(dp(6))
         mFlowerType.textSize = instance.candidateTextSize
-        mIvMenuSetting.layoutParams = LinearLayout.LayoutParams(menuHeight, menuHeight, 0f).apply { marginStart = dp(10) }
-        mMenuRightArrowBtn.layoutParams = LinearLayout.LayoutParams(menuHeight, menuHeight, 0f).apply { marginEnd = dp(10) }
-        mLlContainer.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, menuHeight,0f)
-        mRVContainerMenu.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, menuHeight, 1f)
+        mIvMenuSetting.scaleType = ImageView.ScaleType.CENTER_INSIDE
+        mIvMenuSetting.setPadding(sidePad, sidePad, sidePad, sidePad)
+        mIvMenuSetting.layoutParams = LinearLayout.LayoutParams(sideBtnWidth, menuHeight, 0f).apply { marginStart = dp(4) }
+        mMenuRightArrowBtn.scaleType = ImageView.ScaleType.CENTER_INSIDE
+        mMenuRightArrowBtn.setPadding(sidePad, sidePad, sidePad, sidePad)
+        mMenuRightArrowBtn.layoutParams = LinearLayout.LayoutParams(sideBtnWidth, menuHeight, 0f).apply { marginEnd = dp(4) }
+        mLlContainer.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, menuHeight, 0f)
+        mRVContainerMenu.layoutParams = LinearLayout.LayoutParams(0, menuHeight, 1f)
         mCandidatesMenuAdapter.notifyChanged()  // 点击下拉菜单后，需要刷新菜单栏
     }
 

@@ -551,6 +551,19 @@ class KeyboardLoaderUtil private constructor() {
                     rightKey.setKeyDimensions(0.75f, rightKey.mTopF, rightKey.heightF)
                     rightKey.widthF = 0.2475f
                     rightKey.setSkbCoreSize(env.skbWidth, env.skbHeight)
+                } else if (rowBean.size == 9 &&
+                    minLeft > 0.01f &&
+                    (mSkbValue == InputModeSwitcherManager.MASK_SKB_LAYOUT_QWERTY_PINYIN ||
+                        mSkbValue == InputModeSwitcherManager.MASK_SKB_LAYOUT_QWERTY_ABC)
+                ) {
+                    // 保留 QWERTY 第二行 (a..l) 的经典半键居中错位，对标 Gboard / 实体键盘手感
+                    val keyW = 0.10f
+                    val startLeft = 0.05f
+                    rowBean.forEachIndexed { idx, key ->
+                        key.setKeyDimensions(startLeft + idx * keyW, key.mTopF, key.heightF)
+                        key.widthF = keyW
+                        key.setSkbCoreSize(env.skbWidth, env.skbHeight)
+                    }
                 } else {
                     for (key in rowBean) {
                         val newLeftF = (key.mLeftF - minLeft) / span
