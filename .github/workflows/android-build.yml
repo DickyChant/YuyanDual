@@ -47,6 +47,23 @@ jobs:
           chmod +x scripts/build-rime-assets.sh
           ./scripts/build-rime-assets.sh app/src/main/assets/rime --prune-raw-dicts
 
+      - name: Configure release signing keystore
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p keystore
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > keystore/release.jks
+          cat > keystore/keystore.properties <<EOF
+          storeFile=release.jks
+          storePassword=${STORE_PASS}
+          keyAlias=${KEY_ALIAS}
+          keyPassword=${KEY_PASS}
+          EOF
+
       - name: Gradle wrapper
         run: chmod +x gradlew
 
